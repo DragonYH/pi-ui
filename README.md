@@ -40,6 +40,7 @@ pi-ui is a **pi-package** extension for the [pi coding agent](https://github.com
 - 📊 **Per-Message Usage Stats** — After each assistant reply, a **token/cost/duration summary** is displayed inline (`↑271 ↓50 · $0.0017 · 󰅐 4.1s`) with a matching-width separator line. Stats are displayed only — **automatically stripped from LLM context** to avoid polluting the conversation.
 - 🧰 **Compact Tool Cards** — Rounded frames with execution state, recorded duration, and a four-row result preview. Shell output keeps its latest lines; successful file reads collapse to a hidden-line hint. Expand with your configured tool shortcut or a click; native diffs and extension tools share the same frame (Pi 1.4+).
 - 💬 **Message Cards** — User messages align right and assistant replies align left, with rounded frames that fit the longest displayed line up to two thirds of the available width. Recorded local times appear at the user's bottom right and the assistant's bottom left; native Markdown, streaming and thinking controls are retained.
+- 👥 **Team Mode** — `pi-teams` group messages share the adaptive message cards, with sender names and recorded times. A rounded live panel shows members, execution state, task acceptance and delivery progress.
 - 🔌 **Zero Dependencies** — Pure peer-dependency package; no additional npm packages required
 - ⚡ **TypeScript Native** — Source code loaded directly via [jiti](https://github.com/unjs/jiti) — no build step needed
 - 🧩 **Modular Architecture** — Focused modules cover the entry point, UI setup, footer, editor, welcome layout, installed package versions, update notices, and startup progress.
@@ -158,6 +159,18 @@ Cards require Pi's `registerToolRenderer` API, verified on **Pi 1.4.0**. Older v
 
 Development checks: `npm test`, `npm run typecheck`, and `npm run lint`. With Pi installed, run `node tests/tool-cards-runtime.mjs` to exercise its real loader and tool components across themes, terminal widths, errors, and expansion; an ANSI preview is saved under `.pi/`.
 
+### Team Mode
+
+When `pi-teams` and pi-ui are loaded together, `/team` automatically uses the current theme and rounded card style:
+
+- Director messages align right in `thinkingHigh`; member replies align left in `success`; system notices use `borderAccent`. Headers show the sender's name, and corner timestamps come from the persisted group message. Markdown and code highlighting work inside the cards.
+- One panel above the editor shows the team name and mode, member states and current tasks, active/queued members, accepted tasks, pending submissions and delivered work items. Summary metrics wrap on narrow terminals, and long member lists are bounded by terminal height; `/team` opens the complete team menu.
+- Updates follow the public `pi-teams:state` event. Renaming, pausing, switching teams and returning to ordinary conversation update or remove the panel. Reloaded and restored group history keeps its card style; `pi-teams` controls whether the coordinator is running.
+
+No extra configuration or dependency is required. Both extension load orders are supported. Verified against Pi **1.4.0** and the sibling `pi-teams` project in regular and fullscreen terminals.
+
+Development checks include `tests/pi-teams.test.ts`. With Pi installed and `../pi-teams` built, run `node tests/pi-teams-runtime.mjs` and `python3 tests/pi-teams-pty.py` to check the real renderer, projections, `/team` navigation, resizing, reload and cleanup without model calls. Captures are saved under `.pi/`.
+
 ### Working Indicator
 
 The default "Working..." indicator is replaced with an animated **spinner sequence** (󰪞 󰪟 󰪠 󰪡 󰪢 󰪣 󰪤 󰪥) cycling every 120ms. The spinner features **3-tone adaptive coloring**:
@@ -213,6 +226,8 @@ pi-ui/
 │   ├── index.ts              # Extension entry — registers events
 │   ├── ui.ts                 # UI setup — footer, BoxedEditor, message renderer
 │   ├── tool-cards.ts         # Compact tool frames, result previews, renderer compatibility
+│   ├── integrations/         # Other plugin integrations, named after each plugin
+│   │   └── pi-teams.ts       # pi-teams message cards and live team panel
 │   ├── working.ts            # Working row — output tokens, elapsed time, adaptive spinner
 │   ├── footer.ts             # Footer rendering — model, usage, context, git branch
 │   ├── editor.ts             # BoxedEditor component — Unicode border decoration

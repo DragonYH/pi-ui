@@ -39,6 +39,7 @@ pi-ui 是一个 **pi-package** 扩展，为 [pi coding agent](https://github.com
 - ⏳ **自适应工作指示器** — 旋转动画每 120ms 循环，具有**三色调自适应着色**：活跃 token 流时为绿色，10s 无响应变为黄色，30s 无响应变为红色。同时显示当前任务累计输出 token 与耗时，例如 `Working... (↓ 1.2k tokens · 12s)`，包含思考内容和工具调用参数。
 - 🧰 **紧凑工具卡片** — 圆角细边框展示执行状态、实际耗时和最多四行的结果预览。Shell 优先显示末尾日志，成功读取文件时收起为隐藏行数提示。通过已配置的快捷键或点击展开；原生差异预览和扩展工具使用统一边框（Pi 1.4+）。
 - 💬 **左右消息卡片** — 用户消息靠右、模型回复靠左，圆角边框按最长显示行自适应宽度，最多占可用宽度的 2/3。用户消息右下角、模型回复左下角显示记录中的本地时间；保留原生 Markdown、流式输出和思考块交互。
+- 👥 **团队模式适配** — `pi-teams` 群消息使用统一的自适应圆角卡片，显示成员姓名和记录时间；团队面板实时展示成员状态、任务验收和交付进度。
 - 🔄 **事件驱动更新** — UI 在 `session_start` 自动初始化，追踪 agent 生命周期（`agent_start`/`message_update`/`agent_end`），并在 `thinking_level_select` 和 `session_shutdown` 时重新渲染
 - 🔌 **零依赖** — 纯对等依赖包，无需额外安装 npm 依赖
 - ⚡ **原生 TypeScript** — 源码通过 [jiti](https://github.com/unjs/jiti) 直接加载运行，无需编译步骤
@@ -158,6 +159,18 @@ pi install ./
 
 开发验证：`npm test`、`npm run typecheck` 和 `npm run lint`。本机安装 Pi 后，可运行 `node tests/tool-cards-runtime.mjs`，通过真实加载器和工具组件检查主题、终端宽度、错误及展开/收起；ANSI 预览保存在 `.pi/` 下。
 
+### 团队模式
+
+同时加载 `pi-teams` 和 pi-ui 后，`/team` 自动使用当前主题与圆角卡片风格：
+
+- 董事消息靠右，使用 `thinkingHigh`；成员回复靠左，使用 `success`；系统通知使用 `borderAccent`。卡片标题显示发言人姓名，角标时间取自持久化群消息，正文支持 Markdown 和代码高亮。
+- 输入框上方仅保留一个团队面板，展示群名、运行模式、成员状态与当前任务，以及执行／排队人数、已验收任务、待验收提交和工作项交付进度。窄终端自动换行汇总信息，成员列表根据终端高度限制显示行数；完整信息通过 `/team` 菜单查看。
+- 通过公开的 `pi-teams:state` 事件更新。改名、暂停、切换团队和返回普通对话会更新或移除面板。重载与恢复后的历史群消息仍使用卡片样式；协调器是否运行由 `pi-teams` 控制。
+
+无需额外配置或依赖，支持两种扩展加载顺序。已在 Pi **1.4.0** 与相邻 `pi-teams` 项目的普通和全屏终端中验证。
+
+开发验证包含 `tests/pi-teams.test.ts`。本机安装 Pi 并构建 `../pi-teams` 后，可运行 `node tests/pi-teams-runtime.mjs` 和 `python3 tests/pi-teams-pty.py`，无需模型请求即可检查真实渲染、群消息投影、`/team` 菜单、缩放、重载及清理；验收记录保存在 `.pi/` 下。
+
 ### 工作指示器
 
 默认的 "Working..." 提示被替换为**旋转动画序列**（󰪞 󰪟 󰪠 󰪡 󰪢 󰪣 󰪤 󰪥），每 120ms 循环。指示器具有**三色调自适应着色**：
@@ -213,6 +226,8 @@ pi-ui/
 │   ├── index.ts              # 扩展入口 — 注册事件
 │   ├── ui.ts                 # UI 设置 — 状态栏、BoxedEditor、消息渲染器
 │   ├── tool-cards.ts         # 工具卡片 — 紧凑边框、结果预览和渲染器兼容
+│   ├── integrations/         # 其他插件的适配，文件按插件名称命名
+│   │   └── pi-teams.ts       # pi-teams 群消息卡片与实时团队面板
 │   ├── working.ts            # Working 行 — 输出 token、耗时和自适应旋转动画
 │   ├── footer.ts             # 状态栏渲染 — 模型、用量、上下文、Git 分支
 │   ├── editor.ts             # BoxedEditor 组件 — Unicode 边框装饰

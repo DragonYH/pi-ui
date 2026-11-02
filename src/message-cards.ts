@@ -48,8 +48,14 @@ function prepareUserContent(component: Component): void {
   for (const child of node.children ?? []) prepareUserContent(child);
 }
 
+export interface MessageCardStyle {
+  title?: string;
+  color?: "thinkingHigh" | "success" | "borderAccent";
+  gap?: number;
+}
+
 /** Keep the native component identity, Markdown, thinking controls and update methods. */
-export function decorateMessage(component: NativeMessage, message: Message, getTheme: () => Theme): void {
+export function decorateMessage(component: NativeMessage, message: Message, getTheme: () => Theme, style: MessageCardStyle = {}): void {
   if (decorated.has(component)) return;
   decorated.add(component);
   const user = message.role === "user";
@@ -105,15 +111,15 @@ export function decorateMessage(component: NativeMessage, message: Message, getT
       lastTimestamp = timestamp;
       time = clock(timestamp);
     }
-    const title = user ? "You" : "Assistant";
+    const title = style.title ?? (user ? "You" : "Assistant");
     const content = rows.slice(start, end);
     const longest = content.reduce((length, line) => Math.max(length, visibleWidth(stripVTControlCharacters(line).trimEnd())), 0);
     const cardWidth = Math.min(maxWidth, Math.max(longest + 4, visibleWidth(title) + 6, visibleWidth(time) + 6));
     const innerWidth = Math.max(1, cardWidth - 4);
     const x = user ? available - cardWidth : 0;
-    const gap = user ? 0 : 1;
+    const gap = style.gap ?? (user ? 0 : 1);
     const prefix = " ".repeat(x);
-    const color = user ? "thinkingHigh" : "success";
+    const color = style.color ?? (user ? "thinkingHigh" : "success");
     const header = cardEdge(cardWidth, "╭", "╮", theme.fg(color, theme.bold(title)), theme, color, user ? "right" : "left");
     // Remove native line padding without introducing an ellipsis into short content.
     const body = content.map((line) => cardRail(truncateToWidth(line, innerWidth, ""), cardWidth, theme, color));
