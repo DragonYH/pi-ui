@@ -47,6 +47,7 @@ if (!host[installed]) {
         const rows = render.call(container, width);
         const state = { width, rows: rows.map(stripVTControlCharacters),
           lineWidths: rows.map(visibleWidth), embedded: this.activeWorkingIndicatorEmbedded,
+          autocomplete: this.editor.isShowingAutocomplete?.() ?? false,
           bodyStatus: this.statusContainer.render(width).map(stripVTControlCharacters) };
         const key = JSON.stringify(state);
         if (key !== previous || this.editor !== previousEditor) {
@@ -99,7 +100,7 @@ export default function(pi) {
             stream.push({ type: "thinking_start", contentIndex: 0, partial: message });
             message.usage.output = message.usage.totalTokens = 1200;
             stream.push({ type: "thinking_delta", contentIndex: 0, delta: "Checking the fixture", partial: message });
-            await pause(1900);
+            await pause(3000);
             stream.push({ type: "thinking_end", contentIndex: 0, content: "Checking the fixture", partial: message });
             const toolCall = { type: "toolCall", id: "fixture-wait-" + calls, name: "fixture_wait", arguments: {} };
             message.content.push(toolCall);
@@ -184,6 +185,12 @@ def check(mode, root):
     def border(entry):
         return entry.get('rows', [''])[0]
 
+    def bottom_border(entry):
+        return next((row for row in entry.get('rows', []) if row.startswith('╰') and row.endswith('╯')), '')
+
+    def idle():
+        return re.fullmatch(r'╭─+╮', border(screen())) and re.fullmatch(r'╰─+╯', bottom_border(screen()))
+
     def phase(label):
         def matches(row):
             return re.match(rf'^╭─ {SPINNER} {label}(?: |…)', border(row))
@@ -199,21 +206,40 @@ def check(mode, root):
             phase(label)
         wait_for(lambda: len(set(re.findall(rf'({SPINNER}) Reasoning', '\n'.join(map(border, entries))))) > 1,
                  'native spinner animates')
-        assert re.search(r'╭─ . Reasoning ─+ ↓ 1\.2k tokens · \d+s ─╮$', border(screen())), screen()
-        # Compare the actual ANSI style around the label and stats, not the border rail.
-        same_color = re.compile(rf'{SPINNER}(?:{SGR})* ((?:{SGR})+)Reasoning(?:{SGR})* '
-                                rf'(?:{SGR})*─+(?:{SGR})*\1 ↓ 1\.2k tokens · \d+s ')
-        wait_for(lambda: same_color.search(capture.decode(errors='replace')), 'phase uses the stats color')
-        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 35, 28, 0, 0))
+        assert re.fullmatch(rf'╭─ {SPINNER} Reasoning ─+╮', border(screen())), screen()
+        assert re.fullmatch(r'╰─ ↓ 1\.2k tokens · \d+s ─+╯', bottom_border(screen())), screen()
+        # The two borders can be redrawn separately. Compare the ANSI style of each label.
+        phase_style = re.compile(rf'{SPINNER}(?:{SGR})* ((?:{SGR})+)Reasoning')
+        stats_style = re.compile(rf'╰(?:{SGR})*─((?:{SGR})+) ↓ 1\.2k tokens · \d+s ')
+
+        def shares_style():
+            terminal = capture.decode(errors='replace')
+            phases = phase_style.findall(terminal)
+            stats = stats_style.findall(terminal)
+            if not phases or not stats:
+                return False
+            # The prefix after the rail may include SGR resets from the rail itself.
+            return stats[0].endswith(phases[0])
+
+        wait_for(shares_style, 'phase uses the stats color')
+        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 35, 18, 0, 0))
         os.killpg(process.pid, signal.SIGWINCH)
-        wait_for(lambda: screen().get('width') == 28 and 'Reasoning' in border(screen()), 'resize during reasoning')
-        assert '(' not in border(screen()) and ' tokens' not in border(screen()), screen()
+        wait_for(lambda: screen().get('width') == 18 and 'Reasoning' in border(screen()), 'resize during reasoning')
+        assert re.fullmatch(r'╰─ ↓ 1\.2k · \d+s ─+╯', bottom_border(screen())), screen()
         fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 35, 90, 0, 0))
         os.killpg(process.pid, signal.SIGWINCH)
-        wait_for(lambda: screen().get('width') == 90 and '↓ 1.2k tokens' in border(screen()), 'restore stats')
+        wait_for(lambda: screen().get('width') == 90 and '↓ 1.2k tokens' in bottom_border(screen()), 'restore stats')
+        os.write(master, b'/set')
+        wait_for(lambda: screen().get('autocomplete') and '↓ 1.2k tokens' in bottom_border(screen()),
+                 'stats stay on the editor with autocomplete open')
+        rows = screen()['rows']
+        assert any('settings' in row for row in rows[rows.index(bottom_border(screen())) + 1:]), screen()
+        os.write(master, b'\x1b')
+        wait_for(lambda: not screen().get('autocomplete'), 'close autocomplete')
+        os.write(master, b'\x15')
         for label in ['Preparing tool', 'Running tools', 'Responding']:
             phase(label)
-        wait_for(lambda: re.fullmatch(r'╭─+╮', border(screen())) and b'Working fixture complete' in capture, 'idle after completion')
+        wait_for(lambda: idle() and b'Working fixture complete' in capture, 'idle after completion')
         for row in entries:
             if row.get('rows') and border(row).startswith('╭'):
                 assert len(set(row['lineWidths'])) == 1, row
@@ -221,16 +247,16 @@ def check(mode, root):
         before_reload = len(entries)
         os.write(master, b'/reload\r')
         wait_for(lambda: any(entry.get('start') == 'reload' for entry in entries[before_reload:])
-                 and screen() in entries[before_reload:] and re.fullmatch(r'╭─+╮', border(screen())), 'reload')
+                 and screen() in entries[before_reload:] and idle(), 'reload')
         # Start a fresh request, then cancel while the provider is still connecting.
         after_reload = len(entries)
         os.write(master, b'Cancel fixture\r')
-        wait_for(lambda: any('Connecting' in border(row) and '↓' not in border(row)
+        wait_for(lambda: any('Connecting' in border(row) and re.fullmatch(r'╰─+╯', bottom_border(row))
                              for row in entries[after_reload:]), 'new run without stale tokens')
         os.write(master, b'\x1b')
         wait_for(lambda: any(entry.get('stop') == 'aborted' for entry in entries[after_reload:])
-                 and re.fullmatch(r'╭─+╮', border(screen())), 'idle after cancel')
-        print(f'{mode}: native spinner, phases, right-aligned stats, resize, completion, reload and cancellation passed')
+                 and idle(), 'idle after cancel')
+        print(f'{mode}: native spinner, bottom-left stats, autocomplete, resize, completion, reload and cancellation passed')
     finally:
         (SCRATCH / f'working-{mode}.ansi').write_bytes(capture)
         if process.poll() is None:

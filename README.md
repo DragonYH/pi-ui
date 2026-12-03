@@ -36,7 +36,7 @@ pi-ui is a **pi-package** extension for the [pi coding agent](https://github.com
 - 🟢 **Inline Version Updates** — When Pi or an npm extension has a newer release, its version changes to `v1.2.0->v1.2.1`, with the new version highlighted in green. Update checks run in the background; packages without a welcome-screen row use a compact notice.
 - 🎨 **Catppuccin Dark Theme** — A meticulously crafted dark theme based on [Catppuccin Mocha](https://github.com/catppuccin/catppuccin) with 64+ color mappings covering syntax highlighting, markdown rendering, thinking levels, UI components, and export backgrounds
 - ✨ **Boxed Editor** — Unicode border editor (`╭─╮` style) replacing the default editor with elegant rounded corners
-- ⏳ **Working Status on the Editor Border** — Pi’s native spinner and the current phase on the left; cumulative output tokens and elapsed time on the right (`↓ 1.2k tokens · 12s`).
+- ⏳ **Working Status on the Editor Border** — Pi’s native spinner and the current phase at the top left; cumulative output tokens and elapsed time at the bottom left (`↓ 1.2k tokens · 12s`).
 - 📊 **Per-Message Usage Stats** — After each assistant reply, a **token/cost/duration summary** is displayed inline (`↑271 ↓50 · $0.0017 · 󰅐 4.1s`) with a matching-width separator line. Stats are displayed only — **automatically stripped from LLM context** to avoid polluting the conversation.
 - 🧰 **Compact Tool Cards** — Rounded frames with execution state, recorded duration, and a four-row result preview. Shell output keeps its latest lines; successful file reads collapse to a hidden-line hint. Expand with your configured tool shortcut or a click; native diffs and extension tools share the same frame (Pi 1.4+).
 - 💬 **Message Cards** — User messages align right and assistant replies align left, with rounded frames that fit the longest displayed line up to two thirds of the available width. Recorded local times appear at the user's bottom right and the assistant's bottom left; native Markdown, streaming and thinking controls are retained.
@@ -183,10 +183,12 @@ The top border of the input box uses Pi’s native spinner (⠋ ⠙ ⠹ …) and
 
 The indicator starts on `agent_start`, resets its color on incoming assistant stream events (`message_update`), and stops on `agent_end`. The [`tests/working-pty.py`](tests/working-pty.py) check exercises the border in regular and fullscreen terminals without calling an external model.
 
-The right side of the same border shows the current task’s cumulative output tokens and elapsed time, without parentheses. Narrow terminals compact or hide the stats before shortening the phase.
+The bottom-left border shows the current task’s cumulative output tokens and elapsed time, without parentheses. Narrow terminals shorten or hide the stats when they do not fit.
 
 ```text
-╭─ ⠋ Reasoning ───────────────────── ↓ 1.2k tokens · 12s ─╮
+╭─ ⠋ Reasoning ────────────────────────╮
+│                                      │
+╰─ ↓ 1.2k tokens · 12s ────────────────╯
 ```
 
 Text, thinking, and tool-call argument deltas contribute to a live token estimate. Provider-reported output usage corrects that estimate when available, including hidden reasoning; input and cached tokens are excluded. Counts continue across tool calls and reset for the next agent run. The timer includes model and tool waits, uses seconds/minutes/hours, and updates every 100ms. Before any output, only waits of at least 3 seconds show a timer. Shutdown, reload, and session replacement clear the working state and timers.
