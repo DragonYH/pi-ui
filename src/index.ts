@@ -11,9 +11,9 @@ export default function (pi: ExtensionAPI) {
   installNativeStartup(ExtensionRunner.prototype, InteractiveMode.prototype, renderer);
   installMessageCards(pi, InteractiveMode.prototype, renderer);
   registerTeamUI(pi, ExtensionRunner.prototype);
-  registerWorkingIndicator(pi);
+  const working = registerWorkingIndicator(pi);
   registerToolCards(pi);
   pi.on('session_start', async (event, ctx) => {
-    if (ctx.hasUI && (!("mode" in ctx) || ctx.mode === "tui")) setupCustomUI(pi, ctx, event.reason);
+    if (ctx.hasUI && (!("mode" in ctx) || ctx.mode === "tui")) setupCustomUI(pi, ctx, event.reason, working);
   });
 }

@@ -16,11 +16,10 @@ function assistant(output = 0, stopReason: AssistantMessage["stopReason"] = "sto
 async function fixture(t: TestContext, hasUI = true, mode = "tui") {
   t.mock.timers.enable({ apis: ["Date", "setTimeout", "setInterval"], now: 1_000 });
   const handlers: Extension["handlers"] = new Map();
-  registerWorkingIndicator({ on(name, handler) {
+  const working = registerWorkingIndicator({ on(name, handler) {
     handlers.set(name, [async (...args: unknown[]) => Reflect.apply(handler, undefined, args)]);
   } } as ExtensionAPI);
   const messages: (string | undefined)[] = [];
-  const tones: string[] = [];
   let stale = false;
   let probes = 0;
   const ctx = {
@@ -28,8 +27,6 @@ async function fixture(t: TestContext, hasUI = true, mode = "tui") {
     mode,
     ui: {
       setWorkingMessage(message?: string) { messages.push(message); },
-      setWorkingIndicator(options: { frames: string[] }) { tones.push(options.frames[0].split(":")[0]); },
-      theme: { fg: (tone: string, text: string) => `${tone}:${text}` },
     },
   } as unknown as ExtensionContext;
   // Use Pi's actual event dispatcher so handler order and swallowed errors are covered.
@@ -44,9 +41,8 @@ async function fixture(t: TestContext, hasUI = true, mode = "tui") {
     assert.deepEqual(errors, []);
   });
   await runner.emit({ type: "session_start", reason: "startup" });
-  t.mock.timers.tick(1);
   return {
-    runner, messages, tones,
+    runner, messages, working,
     setStale() { stale = true; },
     probes: () => probes,
     async start() { await runner.emit({ type: "agent_start" }); },
@@ -64,43 +60,58 @@ async function fixture(t: TestContext, hasUI = true, mode = "tui") {
   };
 }
 
-test("working row counts text, thinking and tool arguments across tool turns, then resets", async (t) => {
+test("working phases follow provider and tool events while stats span turns", async (t) => {
   const f = await fixture(t);
   await f.start();
-  assert.equal(f.messages.at(-1), undefined, "brief waits retain Pi's default message");
+  const status = () => f.working.status;
+  assert.equal(f.messages.at(-1), "Connecting", "Pi’s fallback loader also receives the phase");
+  assert.equal(status()?.elapsed, undefined);
+  await f.runner.emit({ type: "after_provider_response", status: 503, headers: {} });
+  assert.equal(status()?.phase, "Connecting");
+  await f.runner.emit({ type: "after_provider_response", status: 200, headers: {} });
+  assert.equal(status()?.phase, "Waiting for model");
   t.mock.timers.tick(3_000);
-  assert.equal(f.messages.at(-1), "Working... (3s)");
+  assert.equal(status()?.elapsed, "3s");
   await f.begin();
-  for (const char of "abcd") await f.delta("text_delta", char);
-  assert.equal(f.messages.at(-1), "Working... (↓ 1 tokens · 3s)", "chunk size must not inflate estimates");
   await f.delta("thinking_delta", "思考");
+  assert.equal(status()?.phase, "Reasoning");
+  for (const char of "abcd") await f.delta("text_delta", char);
+  assert.equal(status()?.phase, "Responding");
+  assert.equal(status()?.tokens, "3", "chunk size must not inflate estimates");
   await f.delta("toolcall_delta", "abcdefgh");
-  assert.equal(f.messages.at(-1), "Working... (↓ 5 tokens · 3s)");
+  assert.deepEqual(status(), { phase: "Preparing tool", tone: "success", tokens: "5", elapsed: "3s" });
   const message = assistant();
   await f.runner.emit({ type: "message_update", message,
     assistantMessageEvent: { type: "text_end", contentIndex: 0, content: "abcd", partial: message } });
-  assert.equal(f.messages.at(-1), "Working... (↓ 5 tokens · 3s)", "full block ends do not recount deltas");
+  assert.equal(status()?.tokens, "5", "full block ends do not recount deltas");
+  assert.equal(status()?.phase, "Preparing tool", "end events do not restore older phases");
   const completed = await f.end(37, "toolUse");
+  await f.runner.emit({ type: "tool_execution_start", toolCallId: "fixture", toolName: "bash", args: {} });
+  assert.equal(status()?.phase, "Running tools");
+  t.mock.timers.tick(2_000);
+  assert.equal(status()?.elapsed, "5s");
   await f.runner.emitBoundary({
     type: "turn_end", turnIndex: 0, message: completed, toolResults: [],
     messageEntryId: "fixture-assistant-0", toolResultEntryIds: [], outcome: "completed",
   }, () => ({
     contextEntries: [], contextMessages: [completed], llmMessages: [completed], pendingMessages: [], canContinue: true,
   }));
-  t.mock.timers.tick(2_000);
   await f.runner.emit({ type: "turn_start", turnIndex: 1, timestamp: Date.now() });
+  assert.deepEqual(status(), { phase: "Connecting", tone: "success", tokens: "37", elapsed: "5s" });
   await f.begin();
+  assert.equal(status()?.phase, "Waiting for model", "non-HTTP providers fall back to assistant message start");
   await f.delta("text_delta", "abcdefgh");
-  assert.equal(f.messages.at(-1), "Working... (↓ 39 tokens · 5s)");
+  assert.equal(status()?.tokens, "39");
   await f.end(16);
-  assert.equal(f.messages.at(-1), "Working... (↓ 53 tokens · 5s)");
+  assert.deepEqual(status(), { phase: "Finishing", tone: "success", tokens: "53", elapsed: "5s" });
   await f.runner.emit({ type: "agent_end", messages: [] });
+  assert.equal(status(), undefined);
   assert.equal(f.messages.at(-1), undefined);
   await f.start();
   await f.begin();
   await f.delta("text_delta", "abcdefgh");
   t.mock.timers.tick(2_100);
-  assert.equal(f.messages.at(-1), "Working... (↓ 2 tokens · 2s)", "a previous run cannot clear a new run's display");
+  assert.deepEqual(status(), { phase: "Responding", tone: "success", tokens: "2", elapsed: "2s" });
 });
 
 test("provider usage corrects estimates and includes hidden tokens without counting input/cache", async (t) => {
@@ -109,21 +120,21 @@ test("provider usage corrects estimates and includes hidden tokens without count
   await f.begin(1);
   await f.delta("text_delta", "abcd", 1);
   await f.delta("text_delta", "abcd", 1);
-  assert.match(f.messages.at(-1)!, /↓ 3 tokens/);
+  assert.equal(f.working.status?.tokens, "3");
   await f.delta("text_delta", "abcd", 10);
-  assert.match(f.messages.at(-1)!, /↓ 10 tokens/);
+  assert.equal(f.working.status?.tokens, "10");
   await f.delta("text_delta", "abcd", 10);
-  assert.match(f.messages.at(-1)!, /↓ 11 tokens/, "unchanged usage must not erase estimates");
+  assert.equal(f.working.status?.tokens, "11", "unchanged usage must not erase estimates");
   const message = await f.end(7);
-  assert.match(f.messages.at(-1)!, /↓ 7 tokens/, "successful usage can revise an estimate downwards");
+  assert.equal(f.working.status?.tokens, "7", "successful usage can revise an estimate downwards");
   assert.deepEqual(message.content, [], "display statistics do not alter messages");
   assert.equal(message.usage.output, 7);
   await f.begin();
   await f.end(99);
-  assert.match(f.messages.at(-1)!, /↓ 106 tokens/, "final-only usage includes hidden reasoning");
+  assert.equal(f.working.status?.tokens, "106", "final-only usage includes hidden reasoning");
   await f.begin();
   await f.end(1_100);
-  assert.match(f.messages.at(-1)!, /↓ 1\.2k tokens/);
+  assert.equal(f.working.status?.tokens, "1.2k");
 });
 
 test("abort/error placeholders preserve streamed estimates and the next task starts fresh", async (t) => {
@@ -133,14 +144,14 @@ test("abort/error placeholders preserve streamed estimates and the next task sta
     await f.begin();
     await f.delta("thinking_delta", "a".repeat(40));
     await f.end(1, reason);
-    assert.match(f.messages.at(-1)!, /↓ 10 tokens/);
+    assert.equal(f.working.status?.tokens, "10");
     await f.runner.emit({ type: "agent_end", messages: [] });
-    assert.equal(f.messages.at(-1), undefined);
+    assert.equal(f.working.status, undefined);
   }
   await f.start();
   await f.begin();
   await f.delta("text_delta", "abcd");
-  assert.match(f.messages.at(-1)!, /↓ 1 tokens/);
+  assert.equal(f.working.status?.tokens, "1");
 });
 
 test("stream terminal events and non-assistant messages do not double count", async (t) => {
@@ -150,28 +161,28 @@ test("stream terminal events and non-assistant messages do not double count", as
   const message = assistant(12);
   const done: AssistantMessageEvent = { type: "done", reason: "stop", message };
   await f.runner.emit({ type: "message_update", message, assistantMessageEvent: done });
-  assert.match(f.messages.at(-1)!, /↓ 12 tokens/);
+  assert.equal(f.working.status?.tokens, "12");
   await f.end(12);
   await f.runner.emitMessageEnd({ type: "message_end", message: { role: "toolResult", toolCallId: "fixture",
     toolName: "bash", content: [{ type: "text", text: "a".repeat(200) }], isError: false, timestamp: Date.now() } });
   await f.begin();
   await f.end(3);
-  assert.match(f.messages.at(-1)!, /↓ 15 tokens/);
+  assert.equal(f.working.status?.tokens, "15");
 });
 
 test("elapsed time advances during tool waits and adaptive colors recover with new tokens", async (t) => {
   const f = await fixture(t);
   await f.start();
-  assert.equal(f.tones.at(-1), "success");
+  assert.equal(f.working.status?.tone, "success");
   t.mock.timers.tick(10_000);
-  assert.equal(f.tones.at(-1), "warning");
+  assert.equal(f.working.status?.tone, "warning");
   t.mock.timers.tick(20_000);
-  assert.equal(f.tones.at(-1), "error");
+  assert.equal(f.working.status?.tone, "error");
   await f.begin();
   await f.delta("toolcall_delta", "abcd");
-  assert.equal(f.tones.at(-1), "success");
+  assert.equal(f.working.status?.tone, "success");
   t.mock.timers.tick(32_000);
-  assert.equal(f.messages.at(-1), "Working... (↓ 1 tokens · 1m 2s)");
+  assert.equal(f.working.status?.elapsed, "1m 2s");
   await f.runner.emit({ type: "session_shutdown", reason: "reload" });
   const writes = f.messages.length;
   t.mock.timers.tick(5_000);
@@ -180,7 +191,7 @@ test("elapsed time advances during tool waits and adaptive colors recover with n
   await f.start();
   await f.begin();
   await f.delta("text_delta", "abcd");
-  assert.equal(f.messages.at(-1), "Working... (↓ 1 tokens · 0s)");
+  assert.deepEqual(f.working.status, { phase: "Responding", tone: "success", tokens: "1", elapsed: "0s" });
 });
 
 test("stale contexts stop refreshes quietly", async (t) => {
@@ -203,5 +214,5 @@ test("non-interactive sessions do not start working UI timers", async (t) => {
   await f.delta("text_delta", "abcd");
   t.mock.timers.tick(30_000);
   assert.deepEqual(f.messages, []);
-  assert.deepEqual(f.tones, []);
+  assert.equal(f.working.status, undefined);
 });

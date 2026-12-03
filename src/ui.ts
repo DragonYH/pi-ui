@@ -3,6 +3,7 @@ import { Text } from "@earendil-works/pi-tui";
 import { BoxedEditor } from "./editor.ts";
 import { collectUsage, buildCoreFooterSections, renderCoreFooterLine, renderExtensionStatusLine } from "./footer.ts";
 import { installWelcomeHeader } from "./welcome.ts";
+import type { WorkingIndicator } from "./working.ts";
 
 // ---------------------------------------------------------------------------
 // Public API
@@ -26,10 +27,11 @@ export function setupCustomUI(
   pi: ExtensionAPI,
   ctx: ExtensionContext,
   sessionStartReason: SessionStartEvent["reason"],
+  working: WorkingIndicator,
 ): void {
   let rerenderFooter: (() => void) | undefined;
 
-  ctx.ui.setEditorComponent((tui, theme, keybindings) => new BoxedEditor(tui, theme, keybindings));
+  ctx.ui.setEditorComponent((tui, theme, keybindings) => new BoxedEditor(tui, theme, keybindings, working, () => ctx.ui.theme));
 
   ctx.ui.setFooter((tui, theme, footerData) => ({
     dispose: footerData.onBranchChange(() => tui.requestRender()),

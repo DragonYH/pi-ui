@@ -2,11 +2,21 @@ import type { AssistantMessage } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { formatTokens } from "./footer.ts";
 
-export const WORKING_INDICATOR_FRAMES = ["󰄰", "󰪞", "󰪟", "󰪠", "󰪡", "󰪢", "󰪣", "󰪤", "󰪥"] as const;
-
 const SHOW_TIMER_AFTER_MS = 3_000;
 const CJK_CHARS = /[\u3000-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff\uff00-\uffef]/g;
-type WorkingTone = "success" | "warning" | "error";
+type WorkingPhase = "Connecting" | "Waiting for model" | "Reasoning" | "Responding"
+  | "Preparing tool" | "Running tools" | "Finishing";
+
+export interface WorkingStatus {
+  phase: WorkingPhase;
+  tone: "success" | "warning" | "error";
+  tokens?: string;
+  elapsed?: string;
+}
+
+export interface WorkingIndicator {
+  readonly status: WorkingStatus | undefined;
+}
 
 function formatDuration(ms: number): string {
   const totalSeconds = Math.max(0, Math.floor(ms / 1000));
@@ -18,15 +28,14 @@ function formatDuration(ms: number): string {
   return `${seconds}s`;
 }
 
-/** Own the working row once per extension runtime, including session replacement. */
-export function registerWorkingIndicator(pi: ExtensionAPI): void {
+/** Track task stats and let Pi own the spinner's animation and lifetime. */
+export function registerWorkingIndicator(pi: ExtensionAPI): WorkingIndicator {
   let activeCtx: ExtensionContext | undefined;
   let timer: ReturnType<typeof setInterval> | undefined;
-  let initialIndicator: ReturnType<typeof setTimeout> | undefined;
   let startedAt: number | undefined;
   let lastTokenAt = 0;
-  let tone: WorkingTone | undefined;
-  let lastMessage: string | undefined;
+  let phase: WorkingPhase = "Connecting";
+  let status: WorkingStatus | undefined;
   let completedTokens = 0;
   let messageTokens = 0;
   let reportedOutput = 0;
@@ -39,13 +48,11 @@ export function registerWorkingIndicator(pi: ExtensionAPI): void {
     messageTokens = 0;
     reportedOutput = 0;
     lastTokenAt = 0;
-    tone = undefined;
-    lastMessage = undefined;
+    phase = "Connecting";
+    status = undefined;
   }
 
   function dispose(): void {
-    clearTimeout(initialIndicator);
-    initialIndicator = undefined;
     resetRun();
     activeCtx = undefined;
   }
@@ -59,33 +66,26 @@ export function registerWorkingIndicator(pi: ExtensionAPI): void {
     }
   }
 
-  function applyTone(next: WorkingTone): void {
-    if (tone === next) return;
-    tone = next;
-    withUI((ui) => ui.setWorkingIndicator({
-      frames: WORKING_INDICATOR_FRAMES.map((frame) => ui.theme.fg(next, frame)),
-      intervalMs: 120,
-    }));
-  }
-
-  function updateWorkingMessage(force = false): void {
-    if (startedAt === undefined) return;
-    const elapsed = Date.now() - startedAt;
-    const tokens = Math.ceil(completedTokens + messageTokens);
-    const parts: string[] = [];
-    if (tokens > 0) parts.push(`↓ ${formatTokens(tokens)} tokens`);
-    if (elapsed >= SHOW_TIMER_AFTER_MS || tokens > 0) parts.push(formatDuration(elapsed));
-    const message = parts.length ? `Working... (${parts.join(" · ")})` : undefined;
-    if (!force && message === lastMessage) return;
-    lastMessage = message;
-    withUI((ui) => ui.setWorkingMessage(message));
-  }
-
   function refresh(): void {
     if (startedAt === undefined) return;
-    const idleMs = Date.now() - lastTokenAt;
-    applyTone(idleMs < 10_000 ? "success" : idleMs < 30_000 ? "warning" : "error");
-    updateWorkingMessage();
+    const now = Date.now();
+    const elapsedMs = now - startedAt;
+    const idleMs = now - lastTokenAt;
+    const output = Math.ceil(completedTokens + messageTokens);
+    const tokens = output > 0 ? formatTokens(output) : undefined;
+    const elapsed = elapsedMs >= SHOW_TIMER_AFTER_MS || tokens ? formatDuration(elapsedMs) : undefined;
+    const tone = idleMs < 10_000 ? "success" : idleMs < 30_000 ? "warning" : "error";
+    if (status?.phase === phase && status.tone === tone && status.tokens === tokens && status.elapsed === elapsed) return;
+    status = { phase, tone, tokens, elapsed };
+    // Pi requests a redraw when its loader message changes. It also displays this
+    // label if another extension replaces the boxed editor while the run is active.
+    withUI((ui) => ui.setWorkingMessage(phase));
+  }
+
+  function setPhase(next: WorkingPhase): void {
+    if (startedAt === undefined || phase === next) return;
+    phase = next;
+    refresh();
   }
 
   function recordUsage(message: AssistantMessage, final = false): void {
@@ -108,38 +108,48 @@ export function registerWorkingIndicator(pi: ExtensionAPI): void {
     dispose();
     if (!ctx.hasUI || ("mode" in ctx && ctx.mode !== "tui")) return;
     activeCtx = ctx;
-    // Pi resets extension UI after session_start; apply our frames on the next tick.
-    initialIndicator = setTimeout(() => {
-      initialIndicator = undefined;
-      applyTone("success");
-    }, 0);
-    initialIndicator.unref?.();
   });
 
-  pi.on("agent_start", async () => {
+  pi.on("agent_start", () => {
     if (!activeCtx) return;
     resetRun();
     startedAt = Date.now();
     lastTokenAt = startedAt;
-    applyTone("success");
-    updateWorkingMessage(true);
-    // applyTone may have discovered a stale context.
+    refresh();
+    // refresh may have discovered a stale context.
     if (startedAt === undefined) return;
     timer = setInterval(refresh, 100);
     timer.unref?.();
   });
 
-  pi.on("message_start", async (event) => {
+  pi.on("turn_start", () => setPhase("Connecting"));
+  pi.on("before_provider_request", () => { setPhase("Connecting"); });
+
+  pi.on("after_provider_response", (event) => {
+    if (phase === "Connecting" && event.status >= 200 && event.status < 300) setPhase("Waiting for model");
+  });
+
+  pi.on("message_start", (event) => {
     if (startedAt === undefined || event.message.role !== "assistant") return;
     messageTokens = 0;
     reportedOutput = 0;
     recordUsage(event.message);
+    // Some providers do not expose HTTP response events.
+    if (phase === "Connecting" && event.message.stopReason !== "error" && event.message.stopReason !== "aborted") {
+      phase = "Waiting for model";
+    }
+    refresh();
   });
 
-  pi.on("message_update", async (event) => {
+  pi.on("message_update", (event) => {
     if (startedAt === undefined || event.message.role !== "assistant") return;
     lastTokenAt = Date.now();
     const stream = event.assistantMessageEvent;
+    switch (stream.type) {
+      case "thinking_start": case "thinking_delta": phase = "Reasoning"; break;
+      case "text_start": case "text_delta": phase = "Responding"; break;
+      case "toolcall_start": case "toolcall_delta": phase = "Preparing tool"; break;
+    }
     if (stream.type === "text_delta" || stream.type === "thinking_delta" || stream.type === "toolcall_delta") {
       const cjk = stream.delta.match(CJK_CHARS)?.length ?? 0;
       // Keep fractions until display so single-character chunks do not each count as a token.
@@ -149,23 +159,28 @@ export function registerWorkingIndicator(pi: ExtensionAPI): void {
     refresh();
   });
 
-  pi.on("message_end", async (event) => {
+  pi.on("message_end", (event) => {
     if (startedAt === undefined || event.message.role !== "assistant") return;
     const failed = event.message.stopReason === "error" || event.message.stopReason === "aborted";
     recordUsage(event.message, !failed);
     completedTokens += messageTokens;
     messageTokens = 0;
     reportedOutput = 0;
-    updateWorkingMessage();
+    phase = event.message.stopReason === "toolUse" ? "Preparing tool" : "Finishing";
+    refresh();
   });
 
-  pi.on("agent_end", async () => {
+  pi.on("tool_execution_start", () => setPhase("Running tools"));
+
+  pi.on("agent_end", () => {
     resetRun();
     withUI((ui) => ui.setWorkingMessage());
   });
 
-  pi.on("session_shutdown", async () => {
+  pi.on("session_shutdown", () => {
     withUI((ui) => ui.setWorkingMessage());
     dispose();
   });
+
+  return { get status() { return status; } };
 }

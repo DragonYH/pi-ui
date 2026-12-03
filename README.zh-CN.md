@@ -36,7 +36,7 @@ pi-ui 是一个 **pi-package** 扩展，为 [pi coding agent](https://github.com
 - 🟢 **行内版本更新提示** — Pi 或 npm 扩展有新版本时，原版本位置显示 `v1.2.0->v1.2.1`，新版本号以绿色高亮。更新检查在后台进行；不在欢迎屏列表中的包使用简洁的单行提示。
 - 🎨 **Catppuccin 深色主题** — 基于 [Catppuccin Mocha](https://github.com/catppuccin/catppuccin) 精心调制的深色主题，包含 64+ 颜色映射，覆盖语法高亮、Markdown 渲染、思考级别、UI 组件和导出背景
 - ✨ **边框编辑器（Boxed Editor）** — 使用 Unicode 边框字符（`╭─╮` 风格）替代默认编辑器，呈现优雅圆角效果
-- ⏳ **自适应工作指示器** — 旋转动画每 120ms 循环，具有**三色调自适应着色**：活跃 token 流时为绿色，10s 无响应变为黄色，30s 无响应变为红色。同时显示当前任务累计输出 token 与耗时，例如 `Working... (↓ 1.2k tokens · 12s)`，包含思考内容和工具调用参数。
+- ⏳ **输入框边框工作状态** — 左侧显示 Pi 原版转动图标和当前阶段，右侧显示本次任务累计输出 token 和耗时（`↓ 1.2k tokens · 12s`）。
 - 🧰 **紧凑工具卡片** — 圆角细边框展示执行状态、实际耗时和最多四行的结果预览。Shell 优先显示末尾日志，成功读取文件时收起为隐藏行数提示。通过已配置的快捷键或点击展开；原生差异预览和扩展工具使用统一边框（Pi 1.4+）。
 - 💬 **左右消息卡片** — 用户消息靠右、模型回复靠左，圆角边框按最长显示行自适应宽度，最多占可用宽度的 2/3。用户消息右下角、模型回复左下角显示记录中的本地时间；保留原生 Markdown、流式输出和思考块交互。
 - 👥 **团队模式适配** — `pi-teams` 群消息使用统一的自适应圆角卡片，显示成员姓名和记录时间；团队面板实时展示成员状态、任务验收和交付进度。
@@ -173,7 +173,7 @@ pi install ./
 
 ### 工作指示器
 
-默认的 "Working..." 提示被替换为**旋转动画序列**（󰪞 󰪟 󰪠 󰪡 󰪢 󰪣 󰪤 󰪥），每 120ms 循环。指示器具有**三色调自适应着色**：
+输入框上边框左侧显示 Pi 原版转动图标（⠋ ⠙ ⠹ …）和当前阶段，不再只显示 `Working...`。阶段包括 `Connecting`（连接服务商）、`Waiting for model`（等待模型输出）、`Reasoning`（推理）、`Responding`（输出正文）、`Preparing tool`（准备工具调用）、`Running tools`（执行工具）和 `Finishing`（收尾）。图标保留**三色调自适应着色**：
 
 | 色调 | 条件 | 含义 |
 |------|------|------|
@@ -181,12 +181,12 @@ pi install ./
 | 🟡 黄色 | 10–30 秒无新 token | 思考中 / 空闲 |
 | 🔴 红色 | > 30 秒无新 token | 可能卡住 |
 
-指示器在 `agent_start` 时启动，每个助手流式事件（`message_update`）重置颜色计时，`agent_end` 时停止。
+指示器在 `agent_start` 时启动，每个助手流式事件（`message_update`）重置颜色计时，`agent_end` 时停止。运行 [`tests/working-pty.py`](tests/working-pty.py) 可在普通和全屏终端中离线验证，无需调用外部模型。
 
-参考 [pi-cc-extensions 的 Working 行](https://github.com/minuque/pi-cc-extensions)，在提示后显示当前任务累计输出 token 和耗时：
+同一条边框靠右显示当前任务累计输出 token 和耗时，不加括号。终端变窄时先缩短或隐藏右侧统计，优先保留阶段。
 
 ```text
-Working... (↓ 1.2k tokens · 12s)
+╭─ ⠋ Reasoning ───────────────────── ↓ 1.2k tokens · 12s ─╮
 ```
 
 流式输出时根据正文、思考内容和工具调用参数估算 token，收到服务商报告的输出用量后校准，并计入隐藏思考用量；不包含输入或缓存 token。工具执行后的下一轮回复继续累计，下一次 agent 任务重新计数。耗时包含模型等待和工具执行时间，每 100ms 刷新，自动使用秒、分、小时；尚无输出时，等待满 3 秒才显示计时。关闭、重载或切换会话时清理状态和计时器。
@@ -228,7 +228,7 @@ pi-ui/
 │   ├── tool-cards.ts         # 工具卡片 — 紧凑边框、结果预览和渲染器兼容
 │   ├── integrations/         # 其他插件的适配，文件按插件名称命名
 │   │   └── pi-teams.ts       # pi-teams 群消息卡片与实时团队面板
-│   ├── working.ts            # Working 行 — 输出 token、耗时和自适应旋转动画
+│   ├── working.ts            # 工作阶段、输出 token、耗时和图标颜色
 │   ├── footer.ts             # 状态栏渲染 — 模型、用量、上下文、Git 分支
 │   ├── editor.ts             # BoxedEditor 组件 — Unicode 边框装饰
 │   ├── welcome.ts            # 启动欢迎屏 — 资源数量与自适应列表
@@ -284,11 +284,13 @@ pi-ui/
 |------|----------|------|
 | `session_start` | `setupCustomUI()` / 工作状态生命周期 | 注册状态栏、BoxedEditor、消息渲染器和工作指示器上下文 |
 | `session_shutdown` | 清理工作状态 | 会话结束时清理计时器和 UI 上下文 |
-| `agent_start` | 重置工作状态 | 重置任务 token，启动自适应旋转动画和计时；刷新状态栏 |
+| `agent_start` | 重置工作状态 | 重置任务 token，开始计时并刷新状态栏 |
+| `turn_start` / `before_provider_request` / `after_provider_response` | 更新连接阶段 | 区分连接服务商和等待模型输出 |
 | `message_start` | 重置消息估算 | 为每条助手回复开始新的输出 token 估算 |
+| `tool_execution_start` | 更新工具阶段 | 切换为 `Running tools` |
 | `message_update` | 累计输出 token | 统计正文、思考和工具参数增量，合并服务商用量，更新颜色与提示 |
 | `message_end` | 校准输出用量 / 追加用量统计 | 将助手输出用量计入任务累计值；同时保留现有的逐条 token/费用/耗时展示 |
-| `agent_end` | 停止工作计时 | 停止刷新，恢复默认工作提示，刷新状态栏 |
+| `agent_end` | 停止工作计时 | 清除工作状态，刷新状态栏 |
 | `thinking_level_select` | `rerenderFooter()` | 更新状态栏中的思考级别标签 |
 | `context` | 剥离用量统计 | 在消息发送给 LLM 前过滤掉用量统计文本块，保持上下文干净 |
 

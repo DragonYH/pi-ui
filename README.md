@@ -36,7 +36,7 @@ pi-ui is a **pi-package** extension for the [pi coding agent](https://github.com
 - 🟢 **Inline Version Updates** — When Pi or an npm extension has a newer release, its version changes to `v1.2.0->v1.2.1`, with the new version highlighted in green. Update checks run in the background; packages without a welcome-screen row use a compact notice.
 - 🎨 **Catppuccin Dark Theme** — A meticulously crafted dark theme based on [Catppuccin Mocha](https://github.com/catppuccin/catppuccin) with 64+ color mappings covering syntax highlighting, markdown rendering, thinking levels, UI components, and export backgrounds
 - ✨ **Boxed Editor** — Unicode border editor (`╭─╮` style) replacing the default editor with elegant rounded corners
-- ⏳ **Adaptive Working Indicator** — Animated spinner (󰪞→󰪥) at 120ms with **3-tone adaptive coloring** (green→yellow→red based on token recency). Shows cumulative output tokens and elapsed time for the current task (`Working... (↓ 1.2k tokens · 12s)`), including thinking and tool-call arguments.
+- ⏳ **Working Status on the Editor Border** — Pi’s native spinner and the current phase on the left; cumulative output tokens and elapsed time on the right (`↓ 1.2k tokens · 12s`).
 - 📊 **Per-Message Usage Stats** — After each assistant reply, a **token/cost/duration summary** is displayed inline (`↑271 ↓50 · $0.0017 · 󰅐 4.1s`) with a matching-width separator line. Stats are displayed only — **automatically stripped from LLM context** to avoid polluting the conversation.
 - 🧰 **Compact Tool Cards** — Rounded frames with execution state, recorded duration, and a four-row result preview. Shell output keeps its latest lines; successful file reads collapse to a hidden-line hint. Expand with your configured tool shortcut or a click; native diffs and extension tools share the same frame (Pi 1.4+).
 - 💬 **Message Cards** — User messages align right and assistant replies align left, with rounded frames that fit the longest displayed line up to two thirds of the available width. Recorded local times appear at the user's bottom right and the assistant's bottom left; native Markdown, streaming and thinking controls are retained.
@@ -173,7 +173,7 @@ Development checks include `tests/pi-teams.test.ts`. With Pi installed and `../p
 
 ### Working Indicator
 
-The default "Working..." indicator is replaced with an animated **spinner sequence** (󰪞 󰪟 󰪠 󰪡 󰪢 󰪣 󰪤 󰪥) cycling every 120ms. The spinner features **3-tone adaptive coloring**:
+The top border of the input box uses Pi’s native spinner (⠋ ⠙ ⠹ …) and shows the current phase instead of a generic `Working...`: `Connecting`, `Waiting for model`, `Reasoning`, `Responding`, `Preparing tool`, `Running tools`, or `Finishing`. The spinner retains **3-tone adaptive coloring**:
 
 | Tone  | Condition                        | Meaning         |
 |-------|----------------------------------|-----------------|
@@ -181,12 +181,12 @@ The default "Working..." indicator is replaced with an animated **spinner sequen
 | 🟡 Yellow | 10–30s since last token          | Thinking / idle |
 | 🔴 Red    | > 30s since last token           | Possible stall  |
 
-The indicator starts on `agent_start`, resets its color on incoming assistant stream events (`message_update`), and stops on `agent_end`.
+The indicator starts on `agent_start`, resets its color on incoming assistant stream events (`message_update`), and stops on `agent_end`. The [`tests/working-pty.py`](tests/working-pty.py) check exercises the border in regular and fullscreen terminals without calling an external model.
 
-Following the [pi-cc-extensions Working row](https://github.com/minuque/pi-cc-extensions), it also displays the current task's cumulative output tokens and elapsed time:
+The right side of the same border shows the current task’s cumulative output tokens and elapsed time, without parentheses. Narrow terminals compact or hide the stats before shortening the phase.
 
 ```text
-Working... (↓ 1.2k tokens · 12s)
+╭─ ⠋ Reasoning ───────────────────── ↓ 1.2k tokens · 12s ─╮
 ```
 
 Text, thinking, and tool-call argument deltas contribute to a live token estimate. Provider-reported output usage corrects that estimate when available, including hidden reasoning; input and cached tokens are excluded. Counts continue across tool calls and reset for the next agent run. The timer includes model and tool waits, uses seconds/minutes/hours, and updates every 100ms. Before any output, only waits of at least 3 seconds show a timer. Shutdown, reload, and session replacement clear the working state and timers.
@@ -228,7 +228,7 @@ pi-ui/
 │   ├── tool-cards.ts         # Compact tool frames, result previews, renderer compatibility
 │   ├── integrations/         # Other plugin integrations, named after each plugin
 │   │   └── pi-teams.ts       # pi-teams message cards and live team panel
-│   ├── working.ts            # Working row — output tokens, elapsed time, adaptive spinner
+│   ├── working.ts            # Working phases, output tokens, elapsed time and spinner tone
 │   ├── footer.ts             # Footer rendering — model, usage, context, git branch
 │   ├── editor.ts             # BoxedEditor component — Unicode border decoration
 │   ├── welcome.ts            # Startup header — resource counts and adaptive lists
@@ -285,11 +285,13 @@ pi-ui/
 |-------|---------|-------------|
 | `session_start` | `setupCustomUI()` / working lifecycle | Registers footer, BoxedEditor, message renderer, and working UI context |
 | `session_shutdown` | dispose working state | Cleans up timers and UI context on session end |
-| `agent_start` | reset working state | Resets task token totals, starts the adaptive spinner and elapsed timer; re-renders footer |
+| `agent_start` | reset working state | Resets task token totals and starts elapsed timing; re-renders footer |
+| `turn_start` / `before_provider_request` / `after_provider_response` | update provider phase | Distinguishes connecting from waiting for model output |
 | `message_start` | reset message estimate | Starts a fresh output-token estimate for each assistant response |
+| `tool_execution_start` | update tool phase | Switches to `Running tools` |
 | `message_update` | count output tokens | Counts text/thinking/tool-call deltas, incorporates provider usage, and refreshes color and working text |
 | `message_end` | finalize output usage / append usage stats | Adds assistant output usage to task totals; also displays existing per-message token/cost/duration stats |
-| `agent_end` | stop working timer | Stops refreshing, restores the default working message, and re-renders footer |
+| `agent_end` | stop working timer | Clears the working state and refreshes the footer |
 | `thinking_level_select` | `rerenderFooter()` | Updates the thinking level label in the footer |
 | `context` | strip usage stats | Filters out the usage stats text blocks before messages are sent to the LLM, keeping context clean |
 
