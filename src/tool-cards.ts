@@ -12,6 +12,8 @@ const CARD = Symbol("pi-ui:tool-card");
 const BUILT_INS = new Set(["read", "write", "bash", "powershell", "grep", "find", "ls"]);
 const PREVIEW_LINES = 4;
 const FRAME_COLOR = "borderAccent";
+const LIVE_DELAY_MS = 1_000;
+const LIVE_STEP_MS = 100;
 interface CardState { hasResult: boolean; hiddenCallRows: number }
 
 function clean(text: string): string {
@@ -170,6 +172,12 @@ class CallCard extends CardContent {
   theme!: Theme;
   private name = "";
   private fallback = new Text("", 0, 0);
+  private readonly liveElapsed?: (toolCallId: string) => string | undefined;
+
+  constructor(liveElapsed?: (toolCallId: string) => string | undefined) {
+    super();
+    this.liveElapsed = liveElapsed;
+  }
 
   update(name: string, args: unknown, theme: Theme, context: Context, render?: Renderers["renderCall"]): this {
     this.frame.invalidate();
@@ -204,13 +212,18 @@ class CallCard extends CardContent {
     const argumentBody = !interactive && (this.inner === this.fallback || command);
     const nativeWidth = argumentBody ? titleWidth : Math.max(1, width - 4);
     const native = contentLines(this.name, this.inner, nativeWidth);
+    const live = rightWidth && context.isPartial && context.executionStarted && !context.isError
+      ? this.liveElapsed?.(context.toolCallId)
+      : undefined;
     const inputs = [width, theme, keys, interactive, context.expanded, context.isError, context.isPartial,
-      context.executionStarted, context.argsComplete, context.durationMs, shared.hasResult];
+      context.executionStarted, context.argsComplete, context.durationMs, live, shared.hasResult];
     const cached = this.frame.get(inputs, native);
     if (cached) return cached;
     this.mouseRows.clear();
     const current = status(context);
-    const badge = rightWidth ? alignedFields(current.label, duration(context.durationMs) || "—", rightWidth) : "";
+    // Keep the status column fixed. Abbreviate only when a live value needs more room.
+    const label = live && current.label.length + 3 + live.length > rightWidth ? "run" : current.label;
+    const badge = rightWidth ? alignedFields(label, live || duration(context.durationMs) || "—", rightWidth) : "";
     const lines = styleLines(this.name, native);
     const rows = trimmedRows(lines);
     const title = theme.fg(current.color, current.icon) + " " + truncateToWidth(callText(interactive ? clean(this.name) : lines[rows[0]] ?? "", theme, this.name, command), titleWidth);
@@ -356,24 +369,78 @@ class ResultCard extends CardContent {
 }
 
 /** Frame all tools while retaining native diffs, extension summaries, and controls. */
-export const resolveToolCard: ToolCardResolver = (name, next) => {
-  const original = next();
-  return {
-    renderShell: "self",
-    renderCall(args, theme, context) {
-      const component = context.lastComponent instanceof CallCard ? context.lastComponent : new CallCard();
-      return component.update(name, args, theme, context, original?.renderCall);
-    },
-    renderResult(result, options, theme, context) {
-      const component = context.lastComponent instanceof ResultCard ? context.lastComponent : new ResultCard();
-      return component.update(name, result, options, theme, context, original?.renderResult);
-    },
+function toolCardResolver(liveElapsed?: (toolCallId: string) => string | undefined): ToolCardResolver {
+  return (name, next) => {
+    const original = next();
+    return {
+      renderShell: "self",
+      renderCall(args, theme, context) {
+        const component = context.lastComponent instanceof CallCard ? context.lastComponent : new CallCard(liveElapsed);
+        return component.update(name, args, theme, context, original?.renderCall);
+      },
+      renderResult(result, options, theme, context) {
+        const component = context.lastComponent instanceof ResultCard ? context.lastComponent : new ResultCard();
+        return component.update(name, result, options, theme, context, original?.renderResult);
+      },
+    };
   };
-};
+}
 
-export function registerToolCards(pi: ExtensionAPI): boolean {
+export const resolveToolCard = toolCardResolver();
+
+export function registerToolCards(pi: ExtensionAPI, requestRender?: () => void): boolean {
   const api = pi as ExtensionAPI & { registerToolRenderer?: (resolver: ToolCardResolver) => void };
   if (typeof api.registerToolRenderer !== "function") return false;
-  api.registerToolRenderer(resolveToolCard);
+  if (!requestRender) {
+    api.registerToolRenderer(resolveToolCard);
+    return true;
+  }
+
+  const calls = new Map<string, { startedAt: number; elapsed?: string }>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  function reset(): void {
+    clearTimeout(timer);
+    timer = undefined;
+    calls.clear();
+  }
+
+  function refresh(): void {
+    const oldest = calls.values().next().value;
+    if (oldest === undefined) {
+      timer = undefined;
+      return;
+    }
+    // One timer for all calls; a wakeup must not redraw if only younger calls remain.
+    const now = performance.now();
+    const wait = Math.ceil(LIVE_DELAY_MS - (now - oldest.startedAt));
+    timer = setTimeout(refresh, wait > 0 ? wait : LIVE_STEP_MS).unref();
+    if (wait > 0) return;
+
+    let changed = false;
+    for (const call of calls.values()) {
+      const ms = now - call.startedAt;
+      if (ms < LIVE_DELAY_MS) continue;
+      const elapsed = duration(Math.floor(ms / LIVE_STEP_MS) * LIVE_STEP_MS);
+      if (elapsed === call.elapsed) continue;
+      call.elapsed = elapsed;
+      changed = true;
+    }
+    if (changed) requestRender?.();
+  }
+
+  pi.on("tool_execution_start", (event, ctx) => {
+    if (!ctx.hasUI || ("mode" in ctx && ctx.mode !== "tui") || event.parentToolCallId || calls.has(event.toolCallId)) return;
+    calls.set(event.toolCallId, { startedAt: performance.now() });
+    timer ??= setTimeout(refresh, LIVE_DELAY_MS).unref();
+  });
+  pi.on("tool_execution_end", (event) => {
+    if (!event.parentToolCallId && calls.delete(event.toolCallId) && calls.size === 0) reset();
+  });
+  pi.on("agent_end", reset);
+  pi.on("session_shutdown", reset);
+  pi.on("session_start", reset);
+
+  api.registerToolRenderer(toolCardResolver((toolCallId) => calls.get(toolCallId)?.elapsed));
   return true;
 }

@@ -15,9 +15,13 @@ export default function (pi: ExtensionAPI) {
   registerTeamUI(pi, ExtensionRunner.prototype);
   installModelCycle(pi, InteractiveMode.prototype, renderer);
   const working = registerWorkingIndicator(pi);
-  registerToolCards(pi);
+  let requestRender: (() => void) | undefined;
+  registerToolCards(pi, () => requestRender?.());
   installMenuPanels(pi, InteractiveMode.prototype, renderer);
   pi.on('session_start', async (event, ctx) => {
-    if (ctx.hasUI && (!("mode" in ctx) || ctx.mode === "tui")) setupCustomUI(pi, ctx, event.reason, working);
+    requestRender = ctx.hasUI && (!("mode" in ctx) || ctx.mode === "tui")
+      ? setupCustomUI(pi, ctx, event.reason, working)
+      : undefined;
   });
+  pi.on('session_shutdown', () => { requestRender = undefined; });
 }

@@ -28,19 +28,20 @@ export function setupCustomUI(
   ctx: ExtensionContext,
   sessionStartReason: SessionStartEvent["reason"],
   working: WorkingIndicator,
-): void {
-  let rerenderFooter: (() => void) | undefined;
+): () => void {
+  let requestRender: (() => void) | undefined;
+  const rerender = () => requestRender?.();
 
   let hostKeybindings: KeybindingsManager | undefined;
   ctx.ui.setEditorComponent((tui, theme, keybindings) => {
     hostKeybindings = keybindings;
+    requestRender = () => tui.requestRender();
     return new BoxedEditor(tui, theme, keybindings, working, () => ctx.ui.theme);
   });
 
   ctx.ui.setFooter((tui, theme, footerData) => ({
     dispose: footerData.onBranchChange(() => tui.requestRender()),
     render(width: number) {
-      rerenderFooter = () => tui.requestRender();
       const usage = collectUsage(ctx);
       const coreSections = buildCoreFooterSections(theme, footerData, ctx, pi, usage);
       const lines = [renderCoreFooterLine(width, theme, coreSections)];
@@ -57,15 +58,8 @@ export function setupCustomUI(
 
   installWelcomeHeader(ctx, sessionStartReason, hostKeybindings);
 
-  pi.on('agent_start', async () => {
-    rerenderFooter?.();
-  });
-
-  pi.on('agent_end', async () => {
-    rerenderFooter?.();
-  });
-
-  pi.on('thinking_level_select', async () => {
-    rerenderFooter?.();
-  });
+  pi.on('agent_start', rerender);
+  pi.on('agent_end', rerender);
+  pi.on('thinking_level_select', rerender);
+  return rerender;
 }

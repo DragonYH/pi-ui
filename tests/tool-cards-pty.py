@@ -46,6 +46,7 @@ if (!prototype[key]) {
     state.host = this;
     try {
       const result = await original.apply(this, args);
+      state.readyHost = this;
       snapshot("ready", this);
       return result;
     } finally {
@@ -53,7 +54,24 @@ if (!prototype[key]) {
     }
   };
 }
-export default function() {}
+export default function(pi) {
+  pi.registerCommand("live-card-fixture", {
+    description: "Run the offline card clock fixture",
+    async handler() {
+      const host = prototype[key].readyHost;
+      const emit = async (event) => {
+        await host.session.extensionRunner.emit(event);
+        await host.handleEvent(event);
+      };
+      const tool = { toolCallId: "live-card-fixture", toolName: "bash" };
+      await emit({ ...tool, type: "tool_execution_start", args: { command: "live-card-fixture" } });
+      // No agent spinner or partial output: only the card timer can request a redraw.
+      await new Promise((resolve) => setTimeout(resolve, 2600));
+      await emit({ ...tool, type: "tool_execution_end", isError: false, durationMs: 2600,
+        result: { content: [{ type: "text", text: "fixture finished" }], details: {} } });
+    },
+  });
+}
 ''')
     for mode, columns in [('regular', 100), ('fullscreen', 52)]:
         agent = root / mode
@@ -144,10 +162,19 @@ export default function() {}
                         phase = 4
                 elif phase == 4 and len(reloads) == 2:
                     phase = 5
+                    phase_start = len(capture)
+                    os.write(master, b'/live-card-fixture\r')
+                elif phase == 5 and 'fixture finished' in text:
+                    live = re.findall(r'run +· +([12]\.\d) s', text)
+                    assert any(value.startswith('1.') for value in live), f'{mode}: no live duration after one second'
+                    assert any(value.startswith('2.') for value in live), f'{mode}: live duration did not advance'
+                    assert any(not value.endswith('.0') for value in live), f'{mode}: live duration did not show tenths'
+                    assert re.search(r'done +· +2\.6 s', text), f'{mode}: missing final duration'
+                    phase = 6
                     break
             (SCRATCH / f'tool-cards-{mode}.ansi').write_bytes(capture)
             (SCRATCH / f'tool-cards-{mode}-reloads.json').write_text(json.dumps(snapshots, ensure_ascii=False, indent=2))
-            assert phase == 5, f'{mode}: phase {phase} failed; inspect .pi/tool-cards-{mode}.ansi'
+            assert phase == 6, f'{mode}: phase {phase} failed; inspect .pi/tool-cards-{mode}.ansi'
             assert [snapshot['phase'] for snapshot in snapshots] == ['invalidated', 'ready'] * 2, f'{mode}: stale-context redraws were not exercised'
             assert process.poll() is None, f'{mode}: Pi exited during reload'
             assert 'uncaughtException' not in plain(capture), f'{mode}: uncaught reload error'
@@ -158,7 +185,7 @@ export default function() {}
                 assert 'Tool card display' in chat
                 assert 'Message card reply' in chat
                 assert 'done' in chat and re.search(r'ctrl\+o +expand', chat), f'{mode}: tool card lost after reload {index}'
-            print(json.dumps({'mode': mode, 'columns': columns, 'checks': ['resumed adaptive user/assistant cards', 'recorded corner timestamps', 'resumed tool call', 'recorded duration', 'Ctrl+O expand', 'Ctrl+O collapse', 'stale-context redraws and completed history snapshots after two /reload commands']}), flush=True)
+            print(json.dumps({'mode': mode, 'columns': columns, 'checks': ['resumed adaptive user/assistant cards', 'recorded corner timestamps', 'resumed tool call', 'recorded duration', 'Ctrl+O expand', 'Ctrl+O collapse', 'stale-context redraws and completed history snapshots after two /reload commands', 'live duration redraws without streaming output']}), flush=True)
         finally:
             if process.poll() is None:
                 os.killpg(process.pid, signal.SIGTERM)

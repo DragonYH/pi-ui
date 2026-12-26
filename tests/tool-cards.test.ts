@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
+import { createExtensionRuntime, ExtensionRunner, type Extension, type ExtensionAPI, type Theme } from "@earendil-works/pi-coding-agent";
 import { Box, Container, Text, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { registerToolCards, resolveToolCard, type ToolCardContext, type ToolCardResolver } from "../src/tool-cards.ts";
 
@@ -421,6 +421,151 @@ test("partial content mutations update previews, and registration safely skips o
   let registered: ToolCardResolver | undefined;
   assert.equal(registerToolCards({ registerToolRenderer(resolver: ToolCardResolver) { registered = resolver; } } as unknown as ExtensionAPI), true);
   assert.equal(registered, resolveToolCard);
+});
+
+function liveCards(t: TestContext, mode = "tui") {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: 1_000 });
+  t.mock.method(performance, "now", () => Date.now());
+  const handlers: Extension["handlers"] = new Map();
+  let resolver: ToolCardResolver | undefined;
+  const redraw = t.mock.fn();
+  const pi = {
+    on(name, handler) {
+      handlers.set(name, [async (...args: unknown[]) => Reflect.apply(handler, undefined, args)]);
+    },
+    registerToolRenderer(registered: ToolCardResolver) { resolver = registered; },
+  } as ExtensionAPI;
+  assert(registerToolCards(pi, redraw));
+  const runner = Reflect.construct(ExtensionRunner, [
+    [{ path: "/work/tool-cards.ts", handlers }], createExtensionRuntime(), "/work", {}, {},
+  ]) as ExtensionRunner;
+  Object.defineProperty(runner, "createContext", { value: () => ({ hasUI: true, mode }) });
+  const errors: string[] = [];
+  runner.onError((event) => errors.push(event.error));
+  t.after(async () => {
+    await runner.emit({ type: "session_shutdown", reason: "quit" });
+    assert.deepEqual(errors, []);
+  });
+  const renderer = resolver!("external", () => undefined)!;
+  return {
+    runner, redraw,
+    tick: (ms: number) => t.mock.timers.tick(ms),
+    start: (toolCallId: string, parentToolCallId?: string) => runner.emit({ type: "tool_execution_start", toolCallId, parentToolCallId, toolName: "external", args: {} }),
+    end: (toolCallId: string, durationMs: number, isError = false) => runner.emit({ type: "tool_execution_end", toolCallId, toolName: "external", result: {}, isError, durationMs }),
+    card(toolCallId: string, executionStarted = true) {
+      let ctx = context({ toolCallId, isPartial: true, executionStarted });
+      let card = renderer.renderCall!(ctx.args, theme, ctx);
+      return {
+        render: (width = 80) => card.render(width),
+        update(changes: Partial<ToolCardContext>) {
+          ctx = { ...ctx, ...changes, lastComponent: card };
+          card = renderer.renderCall!(ctx.args, theme, ctx);
+        },
+        get badge() { return card.render(80)[0].slice(-16, -3).split(" · ").map((part) => part.trim()); },
+      };
+    },
+  };
+}
+
+test("sub-second calls don't redraw while running and retain their final milliseconds", async (t) => {
+  const f = liveCards(t);
+  const card = f.card("quick", false);
+  f.tick(5_000);
+  assert.deepEqual(card.badge, ["queued", "—"]);
+  await f.start("quick");
+  card.update({ executionStarted: true });
+  f.tick(350);
+  assert.deepEqual(card.badge, ["running", "—"]);
+  await f.end("quick", 350);
+  card.update({ isPartial: false, durationMs: 350 });
+  f.tick(5_000);
+  assert.deepEqual(card.badge, ["done", "350 ms"]);
+  assert.equal(f.redraw.mock.callCount(), 0);
+});
+
+test("parallel cards share redraws and show their own elapsed time without tool output updates", async (t) => {
+  const f = liveCards(t);
+  await f.start("first");
+  const first = f.card("first");
+  const widths = [26, 52, 80, 120];
+  const beforeLive = widths.map((width) => first.render(width));
+  const initial = first.render();
+  f.tick(400);
+  await f.start("second");
+  const second = f.card("second");
+  f.tick(599);
+  assert.equal(f.redraw.mock.callCount(), 0);
+  assert.equal(first.render(), initial, "sub-second redraws reuse the frame");
+  f.tick(1);
+  assert.equal(f.redraw.mock.callCount(), 1);
+  assert.deepEqual(first.badge, ["run", "1.0 s"]);
+  assert.deepEqual(second.badge, ["running", "—"]);
+  const atOneSecond = first.render();
+  f.tick(99);
+  assert.equal(first.render(), atOneSecond, "renders within the same tenth of a second reuse the frame");
+  f.tick(1);
+  assert.equal(f.redraw.mock.callCount(), 2);
+  assert.deepEqual(first.badge, ["run", "1.1 s"]);
+  for (let tenth = 2; tenth <= 4; tenth++) {
+    f.tick(100);
+    assert.equal(f.redraw.mock.callCount(), 1 + tenth, "parallel cards share a single redraw each tick");
+    assert.deepEqual(first.badge, ["run", `1.${tenth} s`]);
+  }
+  assert.deepEqual(second.badge, ["run", "1.0 s"]);
+
+  f.tick(8_600);
+  assert.deepEqual(first.badge, ["run", "10.0 s"]);
+  for (const [index, width] of widths.entries()) {
+    const lines = first.render(width);
+    const header = lines[0];
+    assert.equal(visibleWidth(header), width - 1);
+    assert.equal(visibleWidth(header.slice(0, -16)), visibleWidth(beforeLive[index][0].slice(0, -16)), "the badge starts at the same column");
+    assert.equal(header.slice(-16, -3), "run  · 10.0 s", "the decimal value fits the original 13 columns");
+    assert.equal(lines.at(-1), beforeLive[index].at(-1), "elapsed time doesn't move the footer hint");
+  }
+  f.tick(49_900);
+  assert.deepEqual(first.badge, ["run", "59.9 s"]);
+  f.tick(100);
+  assert.deepEqual(first.badge, ["run", "1m0s"]);
+  f.tick(5_000);
+  assert.deepEqual(first.badge, ["run", "1m5s"], "minutes and seconds fit the existing badge width");
+  const coarseRedraws = f.redraw.mock.callCount();
+  f.tick(100);
+  assert.equal(f.redraw.mock.callCount(), coarseRedraws, "long durations don't redraw until their displayed value changes");
+  await f.end("first", 64_100, true);
+  first.update({ isPartial: false, isError: true, durationMs: 64_100 });
+  assert.deepEqual(first.badge, ["fail", "1m4s"], "the recorded duration overrides the live estimate");
+  const beforeShutdown = f.redraw.mock.callCount();
+  await f.runner.emit({ type: "session_shutdown", reason: "quit" });
+  f.tick(5_000);
+  assert.equal(f.redraw.mock.callCount(), beforeShutdown);
+  assert.deepEqual(second.badge, ["running", "—"], "shutdown clears tracked starts");
+  assert.deepEqual(first.badge, ["fail", "1m4s"], "finished duration is independent of the live timer");
+});
+
+test("redraws skip newly started calls after the oldest call ends", async (t) => {
+  const f = liveCards(t);
+  await f.start("first");
+  f.tick(700);
+  await f.start("second");
+  await f.end("first", 700);
+  f.tick(300);
+  assert.equal(f.redraw.mock.callCount(), 0, "the cancelled call's wakeup doesn't redraw a younger call");
+  f.tick(700);
+  assert.equal(f.redraw.mock.callCount(), 1);
+  assert.deepEqual(f.card("second").badge, ["run", "1.0 s"]);
+  await f.runner.emit({ type: "agent_end", messages: [] });
+  await f.start("nested", "parent");
+  f.tick(5_000);
+  assert.equal(f.redraw.mock.callCount(), 1, "agent end stops the timer and nested calls don't restart it");
+});
+
+test("non-terminal sessions don't start the live tool timer", async (t) => {
+  const f = liveCards(t, "rpc");
+  await f.start("rpc-call");
+  f.tick(2_000);
+  assert.equal(f.redraw.mock.callCount(), 0);
+  assert.deepEqual(f.card("rpc-call").badge, ["running", "—"]);
 });
 
 test("unchanged historical tools reuse their frame without repeating styling and layout", () => {
