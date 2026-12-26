@@ -31,11 +31,13 @@
 pi-ui is a **pi-package** extension for the [pi coding agent](https://github.com/earendil-works/pi-coding-agent) that enhances your terminal with a custom status bar, rich theming, and improved editing experience.
 
 - 🖥️ **Custom Status Bar** — Real-time footer display showing model name, thinking level, current working directory, git branch, context usage (%), token usage (↑input ↓output), and API cost — all in one glance
-- 📚 **Readable Startup Resources** — Skills and extensions show item counts in lists that adapt to terminal width. Package names and installed npm/Git versions are aligned in separate columns; long names wrap within their list column, preserving multiple columns whenever space allows. Empty Context, Prompts, and Themes sections are hidden. Skills are listed by name.
+- ◈ **Welcome Dashboard** — A theme-aware, rounded card brings the PI logo, version, shortcuts, resources, and model scope together. Skill and extension lists adapt to terminal width, wrap long names, and show installed npm/Git package versions.
 - 🌀 **Native Startup Initialization Progress** — Run `pi` normally: its first screen shows a gentle sweep beneath the PI logo in a centered layout with breathing room. pi-ui initializes first, and extensions appear progressively with measured session initialization times.
 - 🟢 **Inline Version Updates** — When Pi or an npm extension has a newer release, its version changes to `v1.2.0->v1.2.1`, with the new version highlighted in green. Update checks run in the background; packages without a welcome-screen row use a compact notice.
 - 🎨 **Catppuccin Dark Theme** — A meticulously crafted dark theme based on [Catppuccin Mocha](https://github.com/catppuccin/catppuccin) with 64+ color mappings covering syntax highlighting, markdown rendering, thinking levels, UI components, and export backgrounds
 - ✨ **Boxed Editor** — Unicode border editor (`╭─╮` style) replacing the default editor with elegant rounded corners
+- ◈ **New Conversation Card** — `/new` opens with a branded, theme-aware card and quick reminders for commands, shell mode, and keyboard shortcuts.
+- 🗂️ **Slash Submenus** — Settings, model and session pickers, authentication menus, and extension dialogs share rounded frames, with native search, keyboard navigation and nested menus.
 - ⏳ **Working Status on the Editor Border** — Pi’s native spinner and the current phase at the top left; cumulative output tokens and elapsed time at the bottom left (`↓ 1.2k tokens · 12s`).
 - 📊 **Per-Message Usage Stats** — After each assistant reply, a **token/cost/duration summary** is displayed inline (`↑271 ↓50 · $0.0017 · 󰅐 4.1s`) with a matching-width separator line. Stats are displayed only — **automatically stripped from LLM context** to avoid polluting the conversation.
 - 🧰 **Compact Tool Cards** — Rounded frames with execution state, recorded duration, and a four-row result preview. Shell output keeps its latest lines; successful file reads collapse to a hidden-line hint. Expand with your configured tool shortcut or a click; native diffs and extension tools share the same frame (Pi 1.4+).
@@ -80,9 +82,15 @@ Once installed, pi-ui works **completely automatically** — no configuration re
 3. **On thinking level change** (`thinking_level_select`) — the thinking level indicator in the footer updates
 4. **On session shutdown** (`session_shutdown`) — all working timers are cleaned up gracefully
 
+### Welcome Dashboard
+
+On startup and when opening a new conversation, the `◈ pi-ui` card features a compact two-tone PI logo, an in-frame version label, and a quick-key guide. The `more keys` hint toggles extra shortcuts without moving the logo (`Ctrl+O` by default). The `next model` hint sits beside Model scope (`Ctrl+P` by default), where `●` and a tinted background mark the active model. Both hints reflect your actual bindings; Model scope also shows providers when model IDs collide.
+
+Short skill lists sit beside Extensions when there is room. Longer lists have their own adaptive columns, and narrow terminals stack the sections without hiding labels. The dashboard respects Pi's `quietStartup` setting: `"header"` keeps the branding and quick keys; `true` hides both the dashboard and the loading animation.
+
 ### Startup Progress
 
-Run `pi` normally after installation. No additional entry point or command alias is needed. Verified with Pi **1.4.0** in regular and fullscreen mode.
+Run `pi` normally after installation. No additional entry point or command alias is needed. Verified with Pi **1.12.0** in regular and fullscreen mode.
 
 - The extension factory adapts the SDK lifecycle in the current process and mounts the animation in Pi's existing UI tree, so the native terminal's first frame already contains the PI animation.
 - Only the `session_start` emission snapshot puts pi-ui first, installing the welcome screen, editor, and footer before other extensions initialize. Other extensions keep their relative order, and other event ordering stays unchanged.
@@ -93,7 +101,7 @@ Run `pi` normally after installation. No additional entry point or command alias
 
 **Module import boundary:** Pi imports extensions and runs their factories before it creates the terminal UI and emits `session_start`. Its loader provides no event that hands the remaining import queue to a plugin, so initialization progress cannot reconstruct those earlier timings. This project does not rewrite installed Pi files or global settings and has no alternative startup command. Synchronous code can block animation until it returns control to the event loop.
 
-Development checks: `npm test` exercises the real SDK emitter for ordering, timing, errors, and layout. `python3 tests/startup-pty.py` directly runs native `pi` with isolated fixtures inside this project, covering regular/fullscreen mode, `/reload`, initialization failures, and unchanged installed files/global settings. The integration depends on SDK UI and event implementation details; rerun these checks after upgrading Pi.
+Development checks: `npm test` exercises the real SDK emitter for ordering, timing, errors, and layout. `python3 tests/startup-pty.py` directly runs native `pi` with isolated fixtures inside this project, covering regular/fullscreen mode, `/new`, `/reload`, remapped shortcuts and model cycling, quiet startup, and initialization failures without editing installed files or global settings. The integration depends on SDK UI and event implementation details; rerun these checks after upgrading Pi.
 
 ### Status Bar Layout
 
@@ -115,6 +123,16 @@ The default message editor is replaced with a **BoxedEditor** that uses Unicode 
 │  Your message content goes here...       │
 ╰──────────────────────────────────────────╯
 ```
+
+### Slash Submenus
+
+Menus opened from `/settings`, `/model`, `/scoped-models`, `/resume`, `/login` and `/logout` use the current theme's rounded frame. Nested settings menus and extension selection, input and custom screens in the editor area follow the same style. Search, keyboard selection, Esc to return, focus and text input retain their native behavior. Extensions that draw a complete frame keep their layout.
+
+Frames adapt to terminal width and reserve one column for scrolling. With Pi installed, `python3 tests/menu-panels-pty.py` checks slash completion, nested settings, built-in selectors, extension dialogs, resizing and `/reload` in regular and fullscreen mode, without model requests. Unit checks are included in `npm test`.
+
+### New Conversation Card
+
+After a successful `/new`, pi-ui replaces Pi’s one-line notice with a rounded `◈ pi-ui` card. The card uses the active theme, shows a `● Ready` badge, and gives quick reminders for `/` commands, `!` shell mode, and `/hotkeys`. The hints wrap in narrower terminals; very narrow terminals show just the title. The card isn’t saved in session history or sent to the model. Pi still handles creating and cancelling the session.
 
 ### Message Cards
 
@@ -155,7 +173,7 @@ Tool calls use the same rounded visual language as the editor:
 - Native edit/diff previews and custom extension tools, including `skill_manage` and `todo`, use the same frame while retaining their content and controls. Interactive controls remain visible when collapsed.
 - Completed output parsing is cached. Collapsed results only wrap their preview lines, and cards add no polling timers.
 
-Cards require Pi's `registerToolRenderer` API, verified on **Pi 1.4.0**. Older versions retain their existing tool rendering. The renderer changes display only; tool definitions, execution, model context, and stored results are preserved.
+Cards require Pi's `registerToolRenderer` API, verified on **Pi 1.12.0**. Older versions without that API retain their existing tool rendering. The renderer changes display only; tool definitions, execution, model context, and stored results are preserved.
 
 Development checks: `npm test`, `npm run typecheck`, and `npm run lint`. With Pi installed, run `node tests/tool-cards-runtime.mjs` to exercise its real loader and tool components across themes, terminal widths, errors, and expansion; an ANSI preview is saved under `.pi/`.
 
@@ -167,9 +185,9 @@ When `pi-teams` and pi-ui are loaded together, `/team` automatically uses the cu
 - One panel above the editor shows the team name and mode, member states and current tasks, active/queued members, accepted tasks, pending submissions and delivered work items. Summary metrics wrap on narrow terminals, and long member lists are bounded by terminal height; `/team` opens the complete team menu.
 - Updates follow the public `pi-teams:state` event. Renaming, pausing, switching teams and returning to ordinary conversation update or remove the panel. Reloaded and restored group history keeps its card style; `pi-teams` controls whether the coordinator is running.
 
-No extra configuration or dependency is required. Both extension load orders are supported. Verified against Pi **1.4.0** and the sibling `pi-teams` project in regular and fullscreen terminals.
+Both extension load orders are supported. The custom team panel requires a `pi-teams` build that publishes `pi-teams:state` v1 from `/team`. The newer organizational workbench draws its own panel.
 
-Development checks include `tests/pi-teams.test.ts`. With Pi installed and `../pi-teams` built, run `node tests/pi-teams-runtime.mjs` and `python3 tests/pi-teams-pty.py` to check the real renderer, projections, `/team` navigation, resizing, reload and cleanup without model calls. Captures are saved under `.pi/`.
+Development checks include `tests/pi-teams.test.ts`. With Pi installed, pass a compatible `pi-teams` `dist/index.js` to `node tests/pi-teams-runtime.mjs` and `python3 tests/pi-teams-pty.py` to verify rendering, `/team` navigation, resize, reload and cleanup without model calls. The terminal test was verified with Pi **1.12.0** and `pi-teams` commit `0fa2899`. Captures are saved under `.pi/`.
 
 ### Working Indicator
 
@@ -228,12 +246,15 @@ pi-ui/
 │   ├── index.ts              # Extension entry — registers events
 │   ├── ui.ts                 # UI setup — footer, BoxedEditor, message renderer
 │   ├── tool-cards.ts         # Compact tool frames, result previews, renderer compatibility
+│   ├── menu-panels.ts        # Native slash submenus and extension dialog frames
+│   ├── new-session.ts        # Branded /new card; Pi owns the session transition
 │   ├── integrations/         # Other plugin integrations, named after each plugin
 │   │   └── pi-teams.ts       # pi-teams message cards and live team panel
 │   ├── working.ts            # Working phases, output tokens, elapsed time and spinner tone
 │   ├── footer.ts             # Footer rendering — model, usage, context, git branch
 │   ├── editor.ts             # BoxedEditor component — Unicode border decoration
-│   ├── welcome.ts            # Startup header — resource counts and adaptive lists
+│   ├── welcome.ts            # Welcome dashboard — resource bridge and adaptive lists
+│   ├── welcome-chrome.ts     # Branding, keycaps, onboarding, and model scope
 │   ├── welcome-layout.ts     # Shared loading/welcome margins and column proportions
 │   ├── resource-versions.ts  # Installed package versions from local metadata
 │   ├── update-notices.ts     # Inline Pi/package updates with green target versions
@@ -340,7 +361,8 @@ Create a JSON theme file in `themes/` following the [pi theme schema](https://ra
 
 ### Compatibility
 
-- Node.js >= 20
+- Pi 1.12.0 is the currently tested version, in both regular and fullscreen TUI.
+- Node.js >= 22.19.0, matching Pi 1.12.0.
 - pi runtime loads TypeScript directly via jiti — no build step required
 - Works with any model provider supported by pi
 

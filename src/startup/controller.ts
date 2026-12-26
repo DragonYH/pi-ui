@@ -9,6 +9,8 @@ export interface StartupHost {
   loadedResourcesContainer?: unknown;
   ui: { requestRender(): void; terminal?: { rows: number } };
   shouldShowStartupHeader?: () => boolean;
+  shouldShowStartupDetails?: () => boolean;
+  getModelScopeNotice?: () => string | undefined;
 }
 
 export interface StartupExtension {
@@ -52,7 +54,8 @@ export class StartupController implements StartupProgress {
   private failed = false;
   private host: StartupHost | undefined;
   private preview: unknown;
-  private restoreHeaderVisibility: (() => void) | undefined;
+  private showHeader: (() => boolean) | undefined;
+  private restoreStartupMethods: (() => void) | undefined;
   private uninstall: (() => void) | undefined;
 
   constructor(total = 0) {
@@ -76,16 +79,42 @@ export class StartupController implements StartupProgress {
   attach(host: StartupHost, showPreview: boolean): void {
     this.host = host;
     if (!showPreview) return;
-    const original = host.shouldShowStartupHeader;
-    if (typeof original === "function") {
-      host.shouldShowStartupHeader = () => false;
-      this.restoreHeaderVisibility = () => { host.shouldShowStartupHeader = original; };
-    }
+    this.showHeader = host.shouldShowStartupHeader?.bind(host);
+    if (!this.welcomeVisibility().header) return;
+
+    const restore = [
+      // The preview stands in for Pi's startup header until the extension installs its component.
+      this.overrideDuringStartup(host, "shouldShowStartupHeader", () => false),
+      // Regular Pi prints this before ui.start(); fullscreen mounts a separate native row.
+      // Both are replaced by the custom header reading ctx.scopedModels.
+      this.overrideDuringStartup(host, "getModelScopeNotice", () => undefined),
+    ];
+    this.restoreStartupMethods = () => restore.forEach((cleanup) => cleanup?.());
     this.preview = {
       render: (width: number) => renderStartupProgress(this.snapshot(), width, undefined, Math.max(1, (host.ui.terminal?.rows ?? 30) - 8)),
       invalidate() {},
     };
     host.headerContainer.children.unshift(this.preview);
+  }
+
+  private overrideDuringStartup<K extends "shouldShowStartupHeader" | "getModelScopeNotice">(
+    host: StartupHost, key: K, replacement: NonNullable<StartupHost[K]>,
+  ): (() => void) | undefined {
+    if (typeof host[key] !== "function") return;
+    const original = Object.getOwnPropertyDescriptor(host, key);
+    host[key] = replacement;
+    return () => {
+      if (host[key] !== replacement) return;
+      if (original) Object.defineProperty(host, key, original);
+      else delete host[key];
+    };
+  }
+
+  welcomeVisibility(): { header: boolean; details: boolean } {
+    return {
+      header: this.showHeader?.() ?? this.host?.shouldShowStartupHeader?.() ?? true,
+      details: this.host?.shouldShowStartupDetails?.() ?? true,
+    };
   }
 
   releasePreview(): void {
@@ -159,8 +188,8 @@ export class StartupController implements StartupProgress {
     clearInterval(this.timer);
     this.timer = undefined;
     this.releasePreview();
-    this.restoreHeaderVisibility?.();
-    this.restoreHeaderVisibility = undefined;
+    this.restoreStartupMethods?.();
+    this.restoreStartupMethods = undefined;
     this.publish();
   }
 
@@ -178,7 +207,6 @@ export class StartupController implements StartupProgress {
     }
     clearInterval(this.timer);
     this.releasePreview();
-    this.restoreHeaderVisibility?.();
     this.uninstall?.();
     this.listeners.clear();
     this.disposed = true;

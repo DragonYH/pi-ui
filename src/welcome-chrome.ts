@@ -1,0 +1,187 @@
+import { VERSION, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
+import { type Keybinding, type KeybindingsManager, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { PI_LOGO } from "./startup/progress.ts";
+import { formatVersionChange } from "./update-notices.ts";
+import { GRID_COLUMN_GAP } from "./welcome-layout.ts";
+
+const LOGO_TOP_PADDING = 2;
+const LOGO_BOTTOM_PADDING = 1;
+// Terminal cells are roughly twice as tall as they are wide.
+const LOGO_HORIZONTAL_PADDING = LOGO_TOP_PADDING * 2;
+const LOGO_WIDTH = Math.max(...PI_LOGO.map(visibleWidth));
+// The outer frame supplies one space and the pane gutter supplies the rest.
+export const WELCOME_BRAND_WIDTH = LOGO_WIDTH + 2 * LOGO_HORIZONTAL_PADDING + 1 - GRID_COLUMN_GAP;
+
+export interface WelcomeModelScope {
+  models: ExtensionContext["scopedModels"];
+  active: ExtensionContext["model"];
+}
+
+export interface WelcomeChrome {
+  keybindings?: Pick<KeybindingsManager, "getKeys">;
+  expanded?: boolean;
+  scope?: WelcomeModelScope;
+}
+
+function formatWelcomeKey(id: string): string {
+  return id.split("+").map((part) => {
+    if (part === "escape" || part === "esc") return "Esc";
+    return part.charAt(0).toUpperCase() + part.slice(1);
+  }).join("+");
+}
+
+function keys(chrome: WelcomeChrome, id: Keybinding, fallback = ""): string {
+  return chrome.keybindings ? chrome.keybindings.getKeys(id).map(formatWelcomeKey).join("/") : fallback;
+}
+
+function keycap(key: string, label: string, theme: Theme, secondary = false): string {
+  const cap = theme.fg("muted", "[") + theme.bold(theme.fg("accent", key)) + theme.fg("muted", "]");
+  return theme.bg("selectedBg", cap) + theme.fg(secondary ? "muted" : "text", ` ${label}`);
+}
+
+/** Pack whole entries first; oversized entries wrap on their own. */
+function flow(items: string[], separator: string, width: number, avoidOrphan = false): string[] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let remaining = width;
+  const gap = visibleWidth(separator);
+  for (const item of items) {
+    const itemWidth = visibleWidth(item);
+    if (row.length && itemWidth + gap > remaining) {
+      rows.push(row);
+      row = [];
+      remaining = width;
+    }
+    if (itemWidth > width) {
+      rows.push(...wrapTextWithAnsi(item, width).map((line) => [line]));
+      continue;
+    }
+    remaining -= itemWidth + (row.length ? gap : 0);
+    row.push(item);
+  }
+  if (row.length) rows.push(row);
+  const last = rows.at(-1);
+  const previous = rows.at(-2);
+  if (avoidOrphan && last?.length === 1 && previous && previous.length >= 3 &&
+    visibleWidth(previous.at(-1)!) + gap + visibleWidth(last[0]) <= width) {
+    last.unshift(previous.pop()!);
+  }
+  return rows.map((items) => items.join(separator));
+}
+
+export function welcomeRibbon(title: string, theme: Theme, count?: number): string {
+  const label = theme.fg("accent", "▎ ") + theme.bold(theme.fg("text", title));
+  return count === undefined ? label : label + "  " + theme.fg("muted", `‹${String(count).padStart(2, "0")}›`);
+}
+
+export function renderWelcomeRibbon(label: string, width: number, theme: Theme, action?: string): string[] {
+  if (action) {
+    const inline = label + theme.fg("dim", "  ·  ") + action;
+    if (visibleWidth(inline) <= width) return [inline];
+    const inset = visibleWidth(action) + 2 <= width ? "  " : "";
+    return [...wrapTextWithAnsi(label, width), ...wrapTextWithAnsi(inset + action, width)];
+  }
+  const room = width - visibleWidth(label);
+  return room >= 4
+    ? [label + theme.fg("dim", `  ${"─".repeat(Math.min(room - 2, 8))}`)]
+    : wrapTextWithAnsi(label, width);
+}
+
+export function renderWelcomeVersion(theme: Theme, latestPiVersion?: string): string {
+  return theme.fg("muted", "Pi ") + formatVersionChange(VERSION, latestPiVersion, theme);
+}
+
+/** The rail occupies the third cell of the gap and remains aligned between sections. */
+export function joinWelcomePanes(left: string[], leftWidth: number, right: string[], theme: Theme): string[] {
+  const height = Math.max(left.length, right.length);
+  return Array.from({ length: height }, (_, index) => {
+    const content = left[index] ?? "";
+    const rail = height === 1 ? "│" : index === 0 ? "╷" : index === height - 1 ? "╵" : "│";
+    const gap = " ".repeat(Math.max(0, leftWidth - visibleWidth(content)) + GRID_COLUMN_GAP - 2);
+    return (content + gap + theme.fg("dim", rail) + " " + (right[index] ?? "")).trimEnd();
+  });
+}
+
+export function renderWelcomeMasthead(theme: Theme, width: number, brandWidth: number, chrome: WelcomeChrome): string[] {
+  const controlWidth = brandWidth ? width - brandWidth - GRID_COLUMN_GAP : width;
+  const expand = keys(chrome, "app.tools.expand", "Ctrl+O");
+  const toggle = expand ? theme.fg("accent", chrome.expanded ? "▾ " : "▸ ") +
+    keycap(expand, chrome.expanded ? "fewer keys" : "more keys", theme, true) : undefined;
+  const entryPoints: [string, string][] = [["/", "commands"], ["!", "shell"]];
+  const sessionKeys: [string, string][] = [
+    [keys(chrome, "app.interrupt", "Esc"), "interrupt"],
+    [keys(chrome, "app.clear", "Ctrl+C"), "clear"],
+    [keys(chrome, "app.exit", "Ctrl+D"), "exit"],
+  ];
+  const extra: [string, string][] = chrome.expanded ? [
+    [keys(chrome, "app.suspend", "Ctrl+Z"), "suspend"],
+    [keys(chrome, "tui.editor.deleteToLineEnd", "Ctrl+K"), "delete to line end"],
+    [keys(chrome, "app.model.select", "Ctrl+L"), "select model"],
+    // Scoped sessions already show the forward binding next to the model list.
+    [chrome.scope?.models.length ? "" : keys(chrome, "app.model.cycleForward", "Ctrl+P"), "next model"],
+    [keys(chrome, "app.model.cycleBackward", "Shift+Ctrl+P"), "previous model"],
+    [keys(chrome, "app.thinking.cycle", "Shift+Tab"), "thinking level"],
+    [keys(chrome, "app.thinking.toggle", "Ctrl+T"), "toggle thinking"],
+    [keys(chrome, "app.editor.external", "Ctrl+G"), "external editor"],
+    [keys(chrome, "app.message.followUp", "Alt+Enter"), "queue follow-up"],
+    [keys(chrome, "app.message.dequeue", "Alt+Up"), "edit queued messages"],
+    [keys(chrome, "app.clipboard.pasteImage", "Ctrl+V"), "paste image"],
+    ["!!", "shell without context"],
+    ["Drop files", "attach"],
+  ] : [];
+  const hintRows = (hints: [string, string][]) =>
+    flow(hints.filter(([key]) => key).map(([key, label]) => keycap(key, label, theme)), "  ", controlWidth);
+  const rowGap = brandWidth ? [""] : [];
+  const controls = [
+    ...rowGap,
+    ...renderWelcomeRibbon(welcomeRibbon("Quick keys", theme), controlWidth, theme, toggle),
+    ...rowGap,
+    ...hintRows(entryPoints),
+    ...rowGap,
+    ...hintRows(sessionKeys),
+  ];
+  const extraRows = hintRows(extra);
+  const details = extraRows.length
+    ? [...renderWelcomeRibbon(welcomeRibbon("Extra keys", theme), controlWidth, theme), ...extraRows] : [];
+  const tip = wrapTextWithAnsi(theme.fg("accent", "› ") + theme.fg("muted", "Ask Pi about its features, docs, or extensions."), controlWidth);
+  if (!brandWidth) return [...controls, ...tip, ...(details.length ? ["", ...details] : [])];
+
+  const inset = " ".repeat(LOGO_HORIZONTAL_PADDING - 1);
+  const logo = [
+    ...Array<string>(LOGO_TOP_PADDING).fill(""),
+    ...PI_LOGO.map((line) => inset + line.split(/(█+)/).map((span) =>
+      theme.fg(span.startsWith("█") ? "accent" : "muted", span),
+    ).join("")),
+    ...Array<string>(LOGO_BOTTOM_PADDING).fill(""),
+  ];
+  // Leave the last line of the logo well free when the guide can fit above it.
+  const tipGap = Math.max(1, logo.length - controls.length - tip.length - 1);
+  const guide = [...controls, ...Array<string>(tipGap).fill(""), ...tip];
+  const continuation = " ".repeat(brandWidth + GRID_COLUMN_GAP);
+  const below = [...guide.slice(logo.length), ...(details.length && guide.length >= logo.length ? [""] : []), ...details];
+  return [
+    ...joinWelcomePanes(logo, brandWidth, guide.slice(0, logo.length), theme),
+    ...below.map((line) => line ? continuation + line : ""),
+  ];
+}
+
+export function renderWelcomeModelScope(theme: Theme, width: number, chrome: WelcomeChrome): string[] {
+  const scope = chrome.scope;
+  if (!scope?.models.length) return [];
+  const cycle = keys(chrome, "app.model.cycleForward", "Ctrl+P");
+  const heading = welcomeRibbon("Model scope", theme, scope.models.length);
+  const counts = new Map<string, number>();
+  for (const { model } of scope.models) counts.set(model.id, (counts.get(model.id) ?? 0) + 1);
+  const entries = scope.models.map(({ model, thinkingLevel }) => {
+    const active = scope.active?.id === model.id && scope.active.provider === model.provider;
+    const origin = (counts.get(model.id) ?? 0) > 1 ? theme.fg("muted", `${model.provider}/`) : "";
+    const reasoning = thinkingLevel ? theme.fg("muted", `:${thinkingLevel}`) : "";
+    if (!active) return origin + theme.fg("text", model.id) + reasoning;
+    const label = origin + theme.bold(theme.fg("accent", model.id));
+    return theme.bg("selectedBg", theme.fg("accent", " ● ") + label + reasoning + " ");
+  });
+  return [
+    ...renderWelcomeRibbon(heading, width, theme, cycle ? keycap(cycle, "next model", theme, true) : undefined),
+    ...flow(entries, theme.fg("dim", "  ·  "), width, true),
+  ];
+}

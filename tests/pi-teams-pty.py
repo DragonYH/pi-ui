@@ -9,15 +9,18 @@ import select
 import signal
 import struct
 import subprocess
+import sys
 import tempfile
 import termios
 import time
 
 REPO = Path(__file__).resolve().parent.parent
-TEAMS = REPO.parent / 'pi-teams' / 'dist'
+TEAMS_ENTRY = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else REPO.parent / 'pi-teams' / 'dist/index.js'
+TEAMS = TEAMS_ENTRY.parent
 SCRATCH = REPO / '.pi'
 SCRATCH.mkdir(exist_ok=True)
-assert (TEAMS / 'index.js').exists(), 'Build ../pi-teams before running this test'
+assert TEAMS_ENTRY.is_file(), 'Build the pi-teams v1 state producer or pass its dist/index.js path'
+PI_VERSION = subprocess.check_output(['pi', '--version'], text=True).strip()
 
 
 def plain(value):
@@ -48,7 +51,12 @@ function record(phase) {
   }) + "\\n");
 }
 export default function(pi) {
-  pi.on("session_start", () => { setTimeout(() => record("start"), 250); });
+  const onResize = () => record("resize");
+  pi.on("session_start", () => {
+    process.stdout.off("resize", onResize).on("resize", onResize);
+    setTimeout(() => record("start"), 250);
+  });
+  pi.on("session_shutdown", () => process.stdout.off("resize", onResize));
   pi.registerCommand("ui-test-snapshot", { description: "Record isolated display fixture", handler: async () => record("requested") });
 }
 ''')
@@ -76,11 +84,11 @@ store.change("test.display", state => {{
 store.close();
 '''
         subprocess.run(['node', '--input-type=module', '-e', seed], cwd=project, check=True)
-        extensions = [str(observer), str(TEAMS / 'index.js'), str(REPO / 'src/index.ts')]
+        extensions = [str(observer), str(TEAMS_ENTRY), str(REPO / 'src/index.ts')]
         if mode == 'fullscreen':
             extensions[1:] = reversed(extensions[1:])
         (agent / 'settings.json').write_text(json.dumps({
-            'lastChangelogVersion': '1.4.0', 'checkForUpdates': False, 'extensions': extensions,
+            'lastChangelogVersion': PI_VERSION, 'checkForUpdates': False, 'extensions': extensions,
             'themes': [str(REPO / 'themes/catppuccin-dark.json')], 'theme': 'catppuccin-dark',
         }))
         snapshots_file = root / f'{mode}-snapshots.jsonl'
@@ -89,10 +97,11 @@ store.close();
             if name.endswith('_API_KEY') or name.endswith('_AUTH_TOKEN'):
                 env.pop(name)
         env.update({'PI_CODING_AGENT_DIR': str(agent), 'PI_TEAMS_DIR': str(teams_root), 'PI_OFFLINE': '1',
-                    'TERM': 'xterm-256color', 'JITI_FS_CACHE': '0', 'PI_UI_TEST_TEAMS': str(snapshots_file)})
+                    'TERM': 'xterm-256color', 'JITI_FS_CACHE': '0', 'PI_UI_TEST_TEAMS': str(snapshots_file),
+                    'ANTHROPIC_API_KEY': 'teams-fixture-unused'})
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 45, columns, 0, 0))
-        process = subprocess.Popen(['pi', '--offline', '--no-session', '--no-mcp', '--no-context-files',
+        process = subprocess.Popen(['pi', '--offline', '--session-dir', str(agent / 'sessions'), '--no-mcp', '--no-context-files',
                                     '--no-prompt-templates', '--no-approve', '--tui-mode', mode],
                                    cwd=project, env=env, stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
         os.close(slave)
@@ -147,6 +156,7 @@ store.close();
             resized = 52 if columns == 100 else 100
             fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack('HHHH', 30, resized, 0, 0))
             os.killpg(process.pid, signal.SIGWINCH)
+            wait_for(lambda: snapshots[-1]['phase'] == 'resize' and snapshots[-1]['width'] == resized, 'terminal resize')
             resized_snapshot = snapshot()
             assert resized_snapshot['width'] == resized
             assert resized_snapshot['maxWidth'] == resized - 1

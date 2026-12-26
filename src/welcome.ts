@@ -2,7 +2,6 @@ import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   getAgentDir,
-  VERSION,
   type ExtensionContext,
   type SessionStartEvent,
   type Theme,
@@ -19,11 +18,23 @@ import {
   createPackageVersionResolver,
   type PackageVersionResolver,
 } from "./resource-versions.ts";
-import { PI_LOGO, getStartupProgress } from "./startup/progress.ts";
+import { getStartupProgress } from "./startup/progress.ts";
+import { cardEdge, cardRail } from "./card-frame.ts";
+import {
+  joinWelcomePanes,
+  renderWelcomeMasthead,
+  renderWelcomeModelScope,
+  renderWelcomeRibbon,
+  renderWelcomeVersion,
+  welcomeRibbon,
+  WELCOME_BRAND_WIDTH,
+  type WelcomeChrome,
+} from "./welcome-chrome.ts";
 import { renderStartupProgress } from "./startup/view.ts";
 import {
   getWelcomeLayout,
   GRID_COLUMN_GAP,
+  MIN_RESOURCE_COLUMN_WIDTH,
   WELCOME_BOTTOM_PADDING,
   WELCOME_TOP_PADDING,
 } from "./welcome-layout.ts";
@@ -39,8 +50,6 @@ import {
 // ---------------------------------------------------------------------------
 
 export { BRAND_COLUMN_WIDTH, GRID_COLUMN_GAP, MIN_RESOURCE_COLUMN_WIDTH } from "./welcome-layout.ts";
-// 窄屏单列布局的最大列宽
-export const MAX_STACKED_COLUMN_WIDTH = 80;
 // 列表自动多列时每列最多行数
 export const MAX_LIST_ROWS_PER_COLUMN = 6;
 // 多列列表中每列的最小宽度
@@ -55,16 +64,6 @@ export const MAX_RESOURCE_RETRIES = 3;
 export const RESOURCE_PANEL_INDEX = 1;
 // 挂在 TUI 上防止重复桥接的标记
 export const RESOURCE_BRIDGE_KEY = "@rokiy/pi-ui:welcome:resource-bridge";
-
-// 核心 compact 模式下的快捷键提示行。工厂函数拿不到 keybindings，与核心默认保持一致。
-const KEYBINDING_HINTS_LINE =
-  "escape interrupt · ctrl+c/ctrl+d clear/exit · / commands · ! bash · ctrl+o more";
-// 核心的 onboarding 提示行
-const ONBOARDING_LINE =
-  "Pi can explain its own features and look up its docs. Ask it how to use or extend Pi.";
-
-// 现有欢迎屏 logo（6 行块状 "pi" 字符画）
-const WIDE_LOGO = PI_LOGO;
 
 // ---------------------------------------------------------------------------
 // 资源解析（桥接核心 loaded-resources 面板）
@@ -598,12 +597,6 @@ function restoreResourcePanel(
 // 布局渲染
 // ---------------------------------------------------------------------------
 
-function centerLineIn(line: string, width: number): string {
-  const clipped = truncateToWidth(line, width, "");
-  const padding = Math.max(0, Math.floor((width - visibleWidth(clipped)) / 2));
-  return `${" ".repeat(padding)}${clipped}`;
-}
-
 function padToWidth(text: string, width: number): string {
   const clipped = truncateToWidth(text, width, "");
   return clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
@@ -611,7 +604,7 @@ function padToWidth(text: string, width: number): string {
 
 function wrapPrefixed(prefix: string, text: string, width: number): string[] {
   const prefixWidth = visibleWidth(prefix);
-  if (width <= prefixWidth) return [truncateToWidth(prefix, width, "")];
+  if (width <= prefixWidth) return wrapTextWithAnsi(text, width);
 
   const wrapped = wrapTextWithAnsi(text, width - prefixWidth);
   const continuation = " ".repeat(prefixWidth);
@@ -634,10 +627,6 @@ function versionedNameWidth(items: string[]): number {
     const name = item.match(/^(.*?) {2}v\S/)?.[1];
     return name ? Math.max(width, visibleWidth(name)) : width;
   }, 0);
-}
-
-function sectionHeading(title: WelcomeSection, count: number, theme: Theme): string {
-  return `${theme.fg("mdHeading", `[${title}]`)}${theme.fg("dim", ` ${count}`)}`;
 }
 
 function appendSingleColumnRows(
@@ -777,7 +766,7 @@ function appendSection(
   sharedColumnCount?: 2 | 3,
 ): void {
   if (lines.length > 0) lines.push("");
-  lines.push(sectionHeading(title, body.length, theme));
+  lines.push(...renderWelcomeRibbon(welcomeRibbon(title, theme, body.length), columnWidth, theme));
 
   if (body.length === 0) {
     lines.push(theme.fg("dim", "  (none)"));
@@ -798,7 +787,7 @@ function appendExtensionsSection(
   sharedColumnCount: 2 | 3,
 ): void {
   if (lines.length > 0) lines.push("");
-  lines.push(sectionHeading("Extensions", extensions.length, theme));
+  lines.push(...renderWelcomeRibbon(welcomeRibbon("Extensions", theme, extensions.length), columnWidth, theme));
 
   if (extensions.length === 0) {
     lines.push(theme.fg("dim", "  (none)"));
@@ -840,9 +829,12 @@ function appendExtensionsSection(
 
   for (const [index, group] of groups.entries()) {
     if (index > 0) lines.push("");
-    if (groups.length > 1) {
-      lines.push(theme.fg("muted", `  ${group.title} · ${group.items.length}`));
-    }
+    const branch = index === groups.length - 1 ? "└─" : "├─";
+    lines.push(...wrapPrefixed(
+      theme.fg("borderAccent", `  ${branch} `),
+      theme.fg("muted", `${group.title} · ${group.items.length}`),
+      columnWidth,
+    ));
     if (group.multiColumn) {
       appendColumnRows(
         lines,
@@ -898,17 +890,6 @@ function appendResourceSection(
   );
 }
 
-function renderBrandColumn(theme: Theme, columnWidth: number, latestPiVersion?: string): string[] {
-  const lines = WIDE_LOGO.map((line) =>
-    centerLineIn(theme.bold(theme.fg("accent", line)), columnWidth),
-  );
-  lines.push("");
-  lines.push(...wrapTextWithAnsi(
-    formatVersionChange(VERSION, latestPiVersion, theme), Math.max(1, columnWidth),
-  ).map((line) => centerLineIn(line, columnWidth)));
-  return lines;
-}
-
 // Context / Prompts / Themes 等小区段并排为一行组：每个区段占一列（标题 + 各项）。
 // 若某区段任一项超出并排列宽，则该区段降级为独占渲染（appendSection，可换行），
 // 其余区段仍保持并排；整体顺序与传入顺序一致。
@@ -937,7 +918,7 @@ function appendInlineSections(
     if (lines.length > 0) lines.push("");
 
     const columns = batch.map(({ title, body }) => {
-      const column: string[] = [sectionHeading(title, body.length, theme)];
+      const column = renderWelcomeRibbon(welcomeRibbon(title, theme, body.length), cellWidth, theme);
       if (body.length === 0) {
         column.push(theme.fg("dim", "  (none)"));
       } else {
@@ -965,9 +946,8 @@ function appendInlineSections(
 
   let pending: { title: WelcomeSection; body: string[] }[] = [];
   for (const section of sections) {
-    const fitsInline = section.body.every(
-      (item) => visibleWidth(`  • ${item}`) <= cellWidth,
-    );
+    const fitsInline = visibleWidth(welcomeRibbon(section.title, theme, section.body.length)) <= cellWidth &&
+      section.body.every((item) => visibleWidth(`  • ${item}`) <= cellWidth);
     if (fitsInline) {
       pending.push(section);
     } else {
@@ -982,6 +962,7 @@ function renderResourceColumn(
   resources: WelcomeResources,
   theme: Theme,
   columnWidth: number,
+  brandWidth: number,
 ): string[] {
   const lines: string[] = [];
   const sharedColumnCount = getSharedMultiColumnCount(resources, columnWidth);
@@ -997,7 +978,19 @@ function renderResourceColumn(
     theme,
     columnWidth,
   );
-  // Skills / Extensions 保持各自独占一行组
+  // A short Skills list can reuse the logo well instead of costing full rows.
+  // Keep enough space for package columns, and never squeeze long skill names.
+  const extensionsWidth = columnWidth - brandWidth - GRID_COLUMN_GAP;
+  if (brandWidth && extensionsWidth >= 68 && resources.extensions.length > 0 &&
+    resources.skills.length > 0 && resources.skills.length <= 5 &&
+    resources.skills.every((skill) => visibleWidth(skill) + 4 <= brandWidth)) {
+    const skills: string[] = [];
+    const extensions: string[] = [];
+    appendSection(skills, "Skills", resources.skills, theme, brandWidth, true);
+    appendResourceSection(extensions, "Extensions", resources, theme, extensionsWidth, sharedColumnCount);
+    if (lines.length) lines.push("");
+    return [...lines, ...joinWelcomePanes(skills, brandWidth, extensions, theme)];
+  }
   appendResourceSection(
     lines,
     "Skills",
@@ -1017,84 +1010,37 @@ function renderResourceColumn(
   return lines;
 }
 
-// 右侧内容列：快捷键提示行 + onboarding 行 + 空行 + 各区段
-function renderContentColumn(
-  resources: WelcomeResources,
-  theme: Theme,
-  columnWidth: number,
-): string[] {
-  return [
-    ...wrapTextWithAnsi(
-      theme.fg("muted", KEYBINDING_HINTS_LINE),
-      Math.max(1, columnWidth),
-    ),
-    ...wrapTextWithAnsi(
-      theme.fg("dim", ONBOARDING_LINE),
-      Math.max(1, columnWidth),
-    ),
-    "",
-    ...renderResourceColumn(resources, theme, columnWidth),
-  ];
-}
-
-// 宽屏双列：品牌列限制宽度并垂直居中，给资源列表保留足够空间
-function renderWideWelcome(
-  resources: WelcomeResources,
-  theme: Theme,
-  width: number,
-  brandWidth: number,
-  latestPiVersion?: string,
-): string[] {
-  const contentWidth = width - brandWidth - GRID_COLUMN_GAP;
-  const brandLines = renderBrandColumn(theme, brandWidth, latestPiVersion);
-  const contentLines = renderContentColumn(resources, theme, contentWidth);
-  const rowCount = Math.max(brandLines.length, contentLines.length);
-  // 品牌列垂直居中：前面补空行，其余由 padToWidth 补到等宽
-  const brandTopPad = Math.floor((rowCount - brandLines.length) / 2);
-  const rows: string[] = [];
-  for (let row = 0; row < rowCount; row += 1) {
-    const brand = padToWidth(
-      brandLines[row - brandTopPad] ?? "",
-      brandWidth,
-    );
-    const content = contentLines[row] ?? "";
-    rows.push(`${brand}${" ".repeat(GRID_COLUMN_GAP)}${content}`.trimEnd());
-  }
-  return rows;
-}
-
-// 窄屏单列堆叠：品牌列和资源列居中，外侧留白由 header 统一处理
-function renderNarrowWelcome(
-  resources: WelcomeResources | undefined,
-  theme: Theme,
-  width: number,
-  latestPiVersion?: string,
-): string[] {
-  const columnWidth = Math.min(MAX_STACKED_COLUMN_WIDTH, width);
-  const lines = renderBrandColumn(theme, columnWidth, latestPiVersion);
-  if (resources) {
-    lines.push("", "", ...renderResourceColumn(resources, theme, columnWidth));
-  }
-
-  const leftPadding = Math.max(0, Math.floor((width - columnWidth) / 2));
-  return lines.map((line) =>
-    line
-      ? `${" ".repeat(leftPadding)}${truncateToWidth(line, columnWidth, "")}`
-      : "",
-  );
-}
-
 export function renderWelcomeHeader(
   resources: WelcomeResources | undefined,
   theme: Theme,
   width: number,
   latestPiVersion?: string,
+  chrome: WelcomeChrome = {},
 ): string[] {
   if (width <= 0) return [];
   const layout = getWelcomeLayout(width);
-  const lines = resources && layout.wide
-    ? renderWideWelcome(resources, theme, layout.width, layout.brandWidth, latestPiVersion)
-    : renderNarrowWelcome(resources, theme, layout.width, latestPiVersion);
+  const framed = layout.width >= 28;
+  const bodyWidth = layout.width - (framed ? 4 : 0);
+  const brandWidth = bodyWidth - WELCOME_BRAND_WIDTH - GRID_COLUMN_GAP >= MIN_RESOURCE_COLUMN_WIDTH
+    ? WELCOME_BRAND_WIDTH : 0;
+  const title = theme.bold(theme.fg("accent", "◈ pi-ui"));
+  const version = renderWelcomeVersion(theme, latestPiVersion);
+  const edgeRuleLength = layout.width - visibleWidth(title) - visibleWidth(version) - 8;
+  const versionFitsEdge = framed && edgeRuleLength >= 3;
+  const body = renderWelcomeMasthead(theme, bodyWidth, brandWidth, chrome);
+  if (!versionFitsEdge) body.unshift(...wrapTextWithAnsi(version, bodyWidth), "");
+  if (resources) body.push("", ...renderResourceColumn(resources, theme, bodyWidth, brandWidth));
+  const scope = renderWelcomeModelScope(theme, bodyWidth, chrome);
+  if (scope.length) body.push("", ...scope);
+
+  const fit = (line: string) => visibleWidth(line) <= bodyWidth ? line : truncateToWidth(line, bodyWidth, "");
+  const lines = framed
+    ? [versionFitsEdge
+        ? theme.fg("borderAccent", "╭─ ") + title + theme.fg("borderAccent", ` ${"─".repeat(edgeRuleLength)} `) + version + theme.fg("borderAccent", " ─╮")
+        : cardEdge(layout.width, "╭", "╮", title, theme),
+        ...body.map((line) => cardRail(fit(line), layout.width, theme)),
+        cardEdge(layout.width, "╰", "╯", "", theme)]
+    : [fit(title), ...body.map(fit)];
   const inset = " ".repeat(layout.leftPadding);
   return [
     ...Array<string>(WELCOME_TOP_PADDING).fill(""),
@@ -1110,8 +1056,8 @@ export function renderWelcomeHeader(
 class WelcomeHeader implements Component {
   private resourceReadyTimer: ReturnType<typeof setTimeout> | undefined;
   private resources: WelcomeResources | undefined;
-  private cachedWidth: number | undefined;
-  private cachedLines: string[] | undefined;
+  private cache?: { width: number; scope: WelcomeChrome["scope"]; lines: string[] };
+  private expanded = false;
   private latestPiVersion: string | undefined;
   private readonly latestPackageVersions = new Map<string, string>();
   private readonly unsubscribeUpdates: () => void;
@@ -1122,6 +1068,8 @@ class WelcomeHeader implements Component {
   private readonly theme: Theme;
   private readonly bridge: ResourceBridge | undefined;
   private readonly resolveVersion: PackageVersionResolver;
+  private readonly keybindings: WelcomeChrome["keybindings"];
+  private readonly readScope: () => WelcomeChrome["scope"];
 
   constructor(
     tui: TUI,
@@ -1129,12 +1077,16 @@ class WelcomeHeader implements Component {
     bridge: ResourceBridge | undefined,
     resolveVersion: PackageVersionResolver,
     forceInitialRender: boolean,
-    cwd = process.cwd(),
+    cwd: string,
+    keybindings: WelcomeChrome["keybindings"],
+    readScope: () => WelcomeChrome["scope"],
   ) {
     this.tui = tui;
     this.theme = theme;
     this.bridge = bridge;
     this.resolveVersion = resolveVersion;
+    this.keybindings = keybindings;
+    this.readScope = readScope;
     this.unsubscribeStartup = this.startup?.subscribe(() => {
       this.clearRenderCache();
       this.tui.requestRender();
@@ -1264,8 +1216,14 @@ class WelcomeHeader implements Component {
   }
 
   private clearRenderCache(): void {
-    this.cachedWidth = undefined;
-    this.cachedLines = undefined;
+    this.cache = undefined;
+  }
+
+  // Pi calls this alongside its native tool-output expansion handler.
+  setExpanded(expanded: boolean): void {
+    if (expanded === this.expanded) return;
+    this.expanded = expanded;
+    this.clearRenderCache();
   }
 
   render(width: number): string[] {
@@ -1273,16 +1231,16 @@ class WelcomeHeader implements Component {
     if (startup?.active) {
       return renderStartupProgress(startup, width, (tone, text) => this.theme.fg(tone, text), Math.max(1, this.tui.terminal.rows - 8));
     }
-    if (this.cachedLines && this.cachedWidth === width) {
-      return this.cachedLines;
+    const scope = this.readScope();
+    const cache = this.cache;
+    if (cache?.width === width && cache.scope?.models === scope?.models && cache.scope?.active === scope?.active) {
+      return cache.lines;
     }
 
-    const resources = this.resourcesWithUpdates();
-    const lines = renderWelcomeHeader(resources, this.theme, width, this.latestPiVersion);
-    if (resources) {
-      this.cachedWidth = width;
-      this.cachedLines = lines;
-    }
+    const lines = renderWelcomeHeader(this.resourcesWithUpdates(), this.theme, width, this.latestPiVersion, {
+      keybindings: this.keybindings, expanded: this.expanded, scope,
+    });
+    this.cache = { width, scope, lines };
     return lines;
   }
 
@@ -1301,26 +1259,31 @@ class WelcomeHeader implements Component {
   }
 }
 
-/**
- * 安装自定义欢迎屏：替换核心 header 为"左侧 logo 列 + 右侧原有欢迎内容"的
- * 左右双列布局。session_start 时调用即可，核心在 setHeader 时会先释放旧的
- * 自定义 header（dispose 会恢复原生资源面板），重复调用是安全的。
- */
+/** Install the welcome card in Pi's header slot; Pi disposes it on replacement. */
 export function installWelcomeHeader(
   ctx: ExtensionContext,
   reason: SessionStartEvent["reason"],
+  keybindings?: WelcomeChrome["keybindings"],
 ): void {
   try {
+    const visibility = getStartupProgress()?.welcomeVisibility?.();
+    if (visibility?.header === false) return;
+    const details = visibility?.details ?? true;
+    const readScope = (): WelcomeChrome["scope"] => {
+      if (!details) return undefined;
+      try {
+        const models = ctx.scopedModels;
+        return models?.length ? { models, active: ctx.model } : undefined;
+      } catch {
+        // The previous session's context may be inactive during replacement.
+        return undefined;
+      }
+    };
     ctx.ui.setHeader(
-      (tui, theme) =>
-        new WelcomeHeader(
-          tui,
-          theme,
-          takeResourcePanel(tui),
-          createPackageVersionResolver(ctx.cwd),
-          reason === "startup",
-          ctx.cwd,
-        ),
+      (tui, theme) => new WelcomeHeader(
+        tui, theme, details ? takeResourcePanel(tui) : undefined,
+        createPackageVersionResolver(ctx.cwd), reason === "startup", ctx.cwd, keybindings, readScope,
+      ),
     );
   } catch {
     // ctx 在 session 替换/重载后可能已失效，静默忽略。

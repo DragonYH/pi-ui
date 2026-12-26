@@ -8,7 +8,8 @@ import { registerTeamUI, renderTeamMessage, renderTeamPanel, TEAM_MESSAGE, type 
 initTheme("dark");
 const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text } as Theme;
 const timestamp = new Date(2026, 7, 4, 12, 34, 56).getTime();
-const plain = (lines: string[]) => lines.map(stripVTControlCharacters);
+const plain = (lines: readonly string[]) => lines.map(stripVTControlCharacters);
+const renderOptions = { expanded: false, outputPad: 0, keyText: String, keyHint: (_key: string, description: string) => description };
 function chat(senderId = "director", text = "**消息** 中文 🧪 é") {
   return {
     role: "custom" as const, customType: TEAM_MESSAGE, content: "fallback", display: true, timestamp: timestamp + 1000,
@@ -38,7 +39,7 @@ function projection(): TeamProjection {
 test("team messages use adaptive cards with sender names, alignment and persisted times", () => {
   for (const sender of ["director", "dev", "system"]) {
     const message = chat(sender);
-    const component = renderTeamMessage(message, { expanded: false, outputPad: 0 }, theme)!;
+    const component = renderTeamMessage(message, renderOptions, theme)!;
     for (const width of [0, 1, 2, 3, 8, 20, 32, 52, 100, 160]) {
       const lines = plain(component.render(width)).filter(line => line.trim());
       assert(lines.every(line => visibleWidth(line) <= Math.max(0, width - 1)));
@@ -63,7 +64,7 @@ test("long team messages preserve wrapped text and use the current role colors",
   const colored = { ...theme, fg: (color: string, text: string) => { colors.push(color); return text; } } as Theme;
   for (const [sender, color] of [["director", "thinkingHigh"], ["dev", "success"], ["system", "borderAccent"]]) {
     colors.length = 0;
-    const component = renderTeamMessage(chat(sender, text), { expanded: false, outputPad: 0 }, colored)!;
+    const component = renderTeamMessage(chat(sender, text), renderOptions, colored)!;
     for (const width of [40, 52, 100, 160]) {
       const lines = plain(component.render(width)).filter(line => line.trim());
       const body = lines.slice(1, -1).map(line => line.trimStart().slice(2, -2).trimEnd()).join("");
@@ -76,12 +77,12 @@ test("long team messages preserve wrapped text and use the current role colors",
 test("team text removes terminal controls and tolerates missing historical details", () => {
   const message = chat("dev", "正文\x1b[2J\x1b]0;bad title\x07\x00\x1b[31m内容");
   message.details.senderName = "开发\n\x1b[2J成员";
-  const rendered = plain(renderTeamMessage(message, { expanded: true, outputPad: 0 }, theme)!.render(100)).join("\n");
+  const rendered = plain(renderTeamMessage(message, { ...renderOptions, expanded: true }, theme)!.render(100)).join("\n");
   assert(rendered.includes("正文内容"));
   assert(rendered.includes("开发 成员"));
   assert(!rendered.includes("bad title"));
   const historical = { ...message, details: undefined, content: [{ type: "text" as const, text: "旧版消息" }] };
-  const fallback = plain(renderTeamMessage(historical, { expanded: false, outputPad: 0 }, theme)!.render(100)).join("\n");
+  const fallback = plain(renderTeamMessage(historical, renderOptions, theme)!.render(100)).join("\n");
   assert(fallback.includes("团队"));
   assert(fallback.includes("旧版消息"));
   assert(fallback.includes("12:34:57"));

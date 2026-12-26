@@ -16,7 +16,7 @@ const assistant = (text: string) => ({
   usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
 }) as AssistantMessage;
 
-function assertCard(lines: string[], width: number, user: boolean, expectedWidth?: number) {
+function assertCard(lines: readonly string[], width: number, user: boolean, expectedWidth?: number) {
   const available = width - 1;
   const frame = lines.map(stripVTControlCharacters).filter((line) => line.trim());
   assert(frame.length >= 3);

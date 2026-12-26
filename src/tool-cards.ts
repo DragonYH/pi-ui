@@ -60,8 +60,8 @@ function argumentText(name: string, args: unknown, expanded: boolean): string {
   return `${clean(name)}${preview ? ` ${preview}` : ""}`;
 }
 
-function expansionKey(): string {
-  return keyText("app.tools.expand");
+function expansionKey(context: Context): string {
+  return context.keyText?.("app.tools.expand") ?? keyText("app.tools.expand");
 }
 
 function rightColumnWidth(width: number, keys: string): number {
@@ -100,18 +100,18 @@ function callText(line: string, theme: Theme, name = "", command = false): strin
   return theme.fg(command ? color : name ? "mdHeading" : "muted", text);
 }
 
-function contentLines(name: string, component: Component | undefined, width: number): string[] {
+function contentLines(name: string, component: Component | undefined, width: number): readonly string[] {
   // Native edit rebuilds its colored Box on completion; the card owns the background.
   if (name === "edit" && component instanceof Box) component.setBgFn(undefined);
   return component?.render(width) ?? [];
 }
 
-function styleLines(name: string, lines: string[]): string[] {
+function styleLines(name: string, lines: readonly string[]): readonly string[] {
   // Inverse diff words become solid blocks against a transparent card. Underline them.
   return name === "edit" ? lines.map((line) => line.replaceAll("\x1b[7m", "\x1b[4m").replaceAll("\x1b[27m", "\x1b[24m")) : lines;
 }
 
-function trimmedRows(lines: string[]): number[] {
+function trimmedRows(lines: readonly string[]): number[] {
   let start = 0;
   let end = lines.length;
   const blank = (line: string) => !stripVTControlCharacters(line).trim();
@@ -196,7 +196,7 @@ class CallCard extends CardContent {
     }
     const { context, theme } = this;
     const shared = state(context);
-    const keys = expansionKey();
+    const keys = expansionKey(context);
     const rightWidth = rightColumnWidth(width, keys);
     const titleWidth = Math.max(1, width - 8 - (rightWidth ? rightWidth + 3 : 0));
     const command = this.name === "bash" || this.name === "powershell" || /(?:^|_)shell$/.test(this.name);
@@ -308,7 +308,7 @@ class ResultCard extends CardContent {
     const hideRead = this.name === "read" && !context.isError && !options.expanded;
     const content = hideRead ? [] : contentLines(this.name, native || this.text, innerWidth);
     const interactive = Boolean(native && this.interactive);
-    const keys = expansionKey();
+    const keys = expansionKey(context);
     const inputs = [width, theme, keys, interactive, context.isError, options.expanded, options.isPartial, state(context).hiddenCallRows];
     const cached = this.frame.get(inputs, content);
     if (cached) return cached;

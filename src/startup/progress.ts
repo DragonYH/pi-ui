@@ -36,6 +36,7 @@ export interface StartupProgress {
   snapshot(): StartupSnapshot;
   subscribe(listener: () => void): () => void;
   resourcePanel?(): { parent: unknown; panel: unknown } | undefined;
+  welcomeVisibility?(): { header: boolean; details: boolean };
 }
 
 export function getStartupProgress(): StartupProgress | undefined {

@@ -10,7 +10,8 @@ function context(overrides: Partial<ToolCardContext> = {}): ToolCardContext {
   return {
     args: { path: "src/中文-🧪.ts" }, toolCallId: "fixture", invalidate() {}, lastComponent: undefined,
     state: {}, cwd: "/work", executionStarted: true, argsComplete: true, isPartial: false,
-    expanded: false, showImages: true, isError: false, durationMs: undefined, outputPad: 0, ...overrides,
+    expanded: false, showImages: true, isError: false, durationMs: undefined, outputPad: 0,
+    keyText: () => "ctrl+o", keyHint: (_key, description) => `ctrl+o ${description}`, ...overrides,
   };
 }
 function fixture(name: string, text: string, overrides: Parameters<typeof context>[0] = {}) {
@@ -163,6 +164,17 @@ test("header dividers fill the gap after padded titles without leaking native st
   }
 });
 
+test("the tool shortcut follows the active renderer context, including after rebinding", () => {
+  const item = fixture("bash", "fixture output");
+  assert.match(item.result().render(80).at(-1)!, /ctrl\+o expand/);
+  item.update({ keyText: (id) => id === "app.tools.expand" ? "alt+shift+t" : "" });
+  assert.match(item.result().render(80).at(-1)!, /alt\+shift\+t expand/);
+  item.update({ expanded: true });
+  assert.match(item.result().render(80).at(-1)!, /alt\+shift\+t +fold/);
+  item.update({ expanded: false, keyText: () => "" });
+  assert.match(item.result().render(80).at(-1)!, /click to +open/);
+});
+
 test("status and shortcut fields share fixed display columns across states and durations", () => {
   const cases: { overrides: Partial<ToolCardContext>; label: string; time: string }[] = [
     { overrides: { isPartial: true, executionStarted: false, argsComplete: false }, label: "preparing", time: "—" },
@@ -305,7 +317,7 @@ test("borders use the brighter accent and expansion hints only appear once at th
       assert(text.includes("+ added line"), "native diffs are retained");
       assert(!text.includes("raw output"));
       assert.equal(text.match(/ctrl\+o|click to/g)?.length, 1);
-      assert(lines.at(-1)!.includes(expanded ? "fold" : "open"));
+      assert(lines.at(-1)!.includes(expanded ? "fold" : "expand"));
       assert(result.render(80).length <= 6);
     }
   }

@@ -1,5 +1,5 @@
 import type { ExtensionAPI, ExtensionContext, SessionStartEvent } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
+import { Text, type KeybindingsManager } from "@earendil-works/pi-tui";
 import { BoxedEditor } from "./editor.ts";
 import { collectUsage, buildCoreFooterSections, renderCoreFooterLine, renderExtensionStatusLine } from "./footer.ts";
 import { installWelcomeHeader } from "./welcome.ts";
@@ -31,7 +31,11 @@ export function setupCustomUI(
 ): void {
   let rerenderFooter: (() => void) | undefined;
 
-  ctx.ui.setEditorComponent((tui, theme, keybindings) => new BoxedEditor(tui, theme, keybindings, working, () => ctx.ui.theme));
+  let hostKeybindings: KeybindingsManager | undefined;
+  ctx.ui.setEditorComponent((tui, theme, keybindings) => {
+    hostKeybindings = keybindings;
+    return new BoxedEditor(tui, theme, keybindings, working, () => ctx.ui.theme);
+  });
 
   ctx.ui.setFooter((tui, theme, footerData) => ({
     dispose: footerData.onBranchChange(() => tui.requestRender()),
@@ -51,8 +55,7 @@ export function setupCustomUI(
     invalidate() { },
   }));
 
-  // 自定义欢迎屏：替换核心 header 为左右双列布局（左侧 logo + 右侧原有欢迎内容）
-  installWelcomeHeader(ctx, sessionStartReason);
+  installWelcomeHeader(ctx, sessionStartReason, hostKeybindings);
 
   pi.on('agent_start', async () => {
     rerenderFooter?.();
