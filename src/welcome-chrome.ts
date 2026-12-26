@@ -1,5 +1,7 @@
+import { modelsAreEqual } from "@earendil-works/pi-ai";
 import { VERSION, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
-import { type Keybinding, type KeybindingsManager, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, truncateToWidth, type Keybinding, type KeybindingsManager, visibleWidth, wrapTextWithAnsi } from "@earendil-works/pi-tui";
+import { cardEdge, cardRail } from "./card-frame.ts";
 import { PI_LOGO } from "./startup/progress.ts";
 import { formatVersionChange } from "./update-notices.ts";
 import { GRID_COLUMN_GAP } from "./welcome-layout.ts";
@@ -36,16 +38,16 @@ function keys(chrome: WelcomeChrome, id: Keybinding, fallback = ""): string {
 
 function keycap(key: string, label: string, theme: Theme, secondary = false): string {
   const cap = theme.fg("muted", "[") + theme.bold(theme.fg("accent", key)) + theme.fg("muted", "]");
-  return theme.bg("selectedBg", cap) + theme.fg(secondary ? "muted" : "text", ` ${label}`);
+  return theme.bg("selectedBg", cap) + (label ? theme.fg(secondary ? "muted" : "text", ` ${label}`) : "");
 }
 
-/** Pack whole entries first; oversized entries wrap on their own. */
-function flow(items: string[], separator: string, width: number, avoidOrphan = false): string[] {
-  const rows: string[][] = [];
-  let row: string[] = [];
+/** Pack whole entries first; oversized entries wrap on their own. Keep indices for the model-cycle viewport. */
+function flowRows(items: string[], separator: string, width: number, avoidOrphan = false) {
+  const rows: { text: string; index: number }[][] = [];
+  let row: (typeof rows)[number] = [];
   let remaining = width;
   const gap = visibleWidth(separator);
-  for (const item of items) {
+  for (const [index, item] of items.entries()) {
     const itemWidth = visibleWidth(item);
     if (row.length && itemWidth + gap > remaining) {
       rows.push(row);
@@ -53,20 +55,24 @@ function flow(items: string[], separator: string, width: number, avoidOrphan = f
       remaining = width;
     }
     if (itemWidth > width) {
-      rows.push(...wrapTextWithAnsi(item, width).map((line) => [line]));
+      rows.push(...wrapTextWithAnsi(item, width).map((text) => [{ text, index }]));
       continue;
     }
     remaining -= itemWidth + (row.length ? gap : 0);
-    row.push(item);
+    row.push({ text: item, index });
   }
   if (row.length) rows.push(row);
   const last = rows.at(-1);
   const previous = rows.at(-2);
   if (avoidOrphan && last?.length === 1 && previous && previous.length >= 3 &&
-    visibleWidth(previous.at(-1)!) + gap + visibleWidth(last[0]) <= width) {
+    visibleWidth(previous.at(-1)!.text) + gap + visibleWidth(last[0].text) <= width) {
     last.unshift(previous.pop()!);
   }
-  return rows.map((items) => items.join(separator));
+  return rows.map((row) => ({ text: row.map(({ text }) => text).join(separator), first: row[0].index, last: row.at(-1)!.index }));
+}
+
+function flow(items: string[], separator: string, width: number, avoidOrphan = false): string[] {
+  return flowRows(items, separator, width, avoidOrphan).map(({ text }) => text);
 }
 
 export function welcomeRibbon(title: string, theme: Theme, count?: number): string {
@@ -165,23 +171,95 @@ export function renderWelcomeMasthead(theme: Theme, width: number, brandWidth: n
   ];
 }
 
+export function sameModel(a: WelcomeModelScope["active"], b: WelcomeModelScope["active"]): boolean {
+  return modelsAreEqual(a, b);
+}
+
+function modelText(value: string): string {
+  return stripTerminalSequences(value).replace(/\p{Cc}/gu, "");
+}
+
+function modelEntries(scope: WelcomeModelScope, theme: Theme, numbered = false): string[] {
+  const counts = new Map<string, number>();
+  const digits = Math.max(2, String(scope.models.length).length);
+  for (const { model } of scope.models) counts.set(model.id, (counts.get(model.id) ?? 0) + 1);
+  return scope.models.map(({ model, thinkingLevel }, index) => {
+    const active = sameModel(scope.active, model);
+    const position = numbered ? theme.fg("muted", `${String(index + 1).padStart(digits, "0")} `) : "";
+    const origin = (counts.get(model.id) ?? 0) > 1 ? theme.fg("muted", `${modelText(model.provider)}/`) : "";
+    const reasoning = thinkingLevel ? theme.fg("muted", `:${thinkingLevel}`) : "";
+    const label = position + origin + (active ? theme.bold(theme.fg("accent", modelText(model.id))) : theme.fg("text", modelText(model.id))) + reasoning;
+    return active ? theme.bg("selectedBg", theme.fg("accent", " ● ") + label + " ") : label;
+  });
+}
+
 export function renderWelcomeModelScope(theme: Theme, width: number, chrome: WelcomeChrome): string[] {
   const scope = chrome.scope;
   if (!scope?.models.length) return [];
   const cycle = keys(chrome, "app.model.cycleForward", "Ctrl+P");
-  const heading = welcomeRibbon("Model scope", theme, scope.models.length);
-  const counts = new Map<string, number>();
-  for (const { model } of scope.models) counts.set(model.id, (counts.get(model.id) ?? 0) + 1);
-  const entries = scope.models.map(({ model, thinkingLevel }) => {
-    const active = scope.active?.id === model.id && scope.active.provider === model.provider;
-    const origin = (counts.get(model.id) ?? 0) > 1 ? theme.fg("muted", `${model.provider}/`) : "";
-    const reasoning = thinkingLevel ? theme.fg("muted", `:${thinkingLevel}`) : "";
-    if (!active) return origin + theme.fg("text", model.id) + reasoning;
-    const label = origin + theme.bold(theme.fg("accent", model.id));
-    return theme.bg("selectedBg", theme.fg("accent", " ● ") + label + reasoning + " ");
-  });
   return [
-    ...renderWelcomeRibbon(heading, width, theme, cycle ? keycap(cycle, "next model", theme, true) : undefined),
-    ...flow(entries, theme.fg("dim", "  ·  "), width, true),
+    ...renderWelcomeRibbon(welcomeRibbon("Model scope", theme, scope.models.length), width, theme, cycle ? keycap(cycle, "next model", theme, true) : undefined),
+    ...flow(modelEntries(scope, theme), theme.fg("dim", "  ·  "), width, true),
+  ];
+}
+
+/** Use the welcome card's frame, with explicit forward order and a bounded viewport above the editor. */
+export function renderModelCycle(theme: Theme, width: number, height: number, chrome: WelcomeChrome & { scope: WelcomeModelScope }): string[] {
+  if (width < 1) return [];
+  const title = theme.bold(theme.fg("accent", "Model cycle"));
+  const labelWidth = width - 6;
+  const fitsEdge = (label: string) => visibleWidth(label) <= labelWidth;
+  const framed = fitsEdge(title);
+  const room = width - (framed ? 4 : 0);
+  const scope = chrome.scope;
+  const activeIndex = scope.models.findIndex(({ model }) => sameModel(scope.active, model));
+  const outside = activeIndex < 0 && scope.active
+    ? theme.fg("muted", "Current (outside rotation): ") + theme.fg("accent", modelText(`${scope.active.provider}/${scope.active.id}`)) : "";
+  const rows = flowRows(modelEntries(scope, theme, true), theme.fg("dim", "  →  "), room);
+  const budget = Math.max(2, Math.min(8, Math.floor(height / 4) - (framed ? 2 : 0)));
+  const activeRow = rows.findIndex(({ first, last }) => first <= activeIndex && activeIndex <= last);
+  const start = Math.max(0, Math.min(rows.length - budget, activeRow - Math.floor(budget / 2)));
+  const shown = rows.slice(start, start + budget);
+  const body = [...shown.map(({ text }) => text), ...(outside ? [outside] : [])];
+  let note = "";
+  let shortNote = "";
+  if (rows.length > budget) {
+    const range = `${shown[0].first + 1}–${shown.at(-1)!.last + 1}`;
+    note = `… ${range} of ${scope.models.length}`;
+    shortNote = `${range}/${scope.models.length}`;
+  } else if (!rows.length) {
+    note = "No models available to cycle.";
+    shortNote = "No models";
+  }
+  if (!framed) {
+    return [title, ...body, ...(shortNote ? [theme.fg("muted", shortNote)] : [])].map((line) => truncateToWidth(line, width));
+  }
+
+  const count = theme.fg("muted", `‹${String(scope.models.length).padStart(2, "0")}›`);
+  const titleWithCount = `${title}  ${count}`;
+  let top = fitsEdge(titleWithCount) ? titleWithCount : title;
+  let bottom = note ? theme.fg("muted", fitsEdge(note) ? note : shortNote) : "";
+  const actions = [
+    [keys(chrome, "app.model.cycleForward", "Ctrl+P"), "next"],
+    [keys(chrome, "app.model.cycleBackward", "Shift+Ctrl+P"), "prev"],
+  ].filter(([key]) => key);
+  const hints = (compact: boolean) => actions.map(([key, label]) => keycap(key, compact ? "" : label, theme, true)).join("  ");
+  const join = (...parts: string[]) => parts.filter(Boolean).join(theme.fg("dim", " · "));
+  // When the keycaps cannot share the title rail, try the lower rail before dropping their labels.
+  if (actions.length) {
+    for (const action of [hints(false), hints(true)]) {
+      if (fitsEdge(join(top, action))) { top = join(top, action); break; }
+      if (fitsEdge(join(bottom, action))) { bottom = join(bottom, action); break; }
+      if (note && fitsEdge(join(top, bottom)) && fitsEdge(action)) {
+        top = join(top, bottom);
+        bottom = action;
+        break;
+      }
+    }
+  }
+  return [
+    cardEdge(width, "╭", "╮", top, theme),
+    ...body.map((line) => cardRail(line, width, theme)),
+    cardEdge(width, "╰", "╯", bottom, theme, "borderAccent", "right"),
   ];
 }

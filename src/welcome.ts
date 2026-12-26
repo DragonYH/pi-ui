@@ -26,9 +26,11 @@ import {
   renderWelcomeModelScope,
   renderWelcomeRibbon,
   renderWelcomeVersion,
+  sameModel,
   welcomeRibbon,
   WELCOME_BRAND_WIDTH,
   type WelcomeChrome,
+  type WelcomeModelScope,
 } from "./welcome-chrome.ts";
 import { renderStartupProgress } from "./startup/view.ts";
 import {
@@ -1219,6 +1221,12 @@ class WelcomeHeader implements Component {
     this.cache = undefined;
   }
 
+  showsModelScope(models: WelcomeModelScope["models"]): boolean {
+    const scope = this.readScope();
+    return Boolean(models.length && scope?.models.length === models.length &&
+      scope.models.every(({ model }, index) => sameModel(model, models[index].model)));
+  }
+
   // Pi calls this alongside its native tool-output expansion handler.
   setExpanded(expanded: boolean): void {
     if (expanded === this.expanded) return;
@@ -1257,6 +1265,10 @@ class WelcomeHeader implements Component {
     if (this.resourceReadyTimer) clearTimeout(this.resourceReadyTimer);
     restoreResourcePanel(this.tui, this.bridge);
   }
+}
+
+export function showsWelcomeModelScope(header: unknown, models: WelcomeModelScope["models"]): boolean {
+  return header instanceof WelcomeHeader && header.showsModelScope(models);
 }
 
 /** Install the welcome card in Pi's header slot; Pi disposes it on replacement. */

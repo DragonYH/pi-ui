@@ -31,6 +31,7 @@
 pi-ui is a **pi-package** extension for the [pi coding agent](https://github.com/earendil-works/pi-coding-agent) that enhances your terminal with a custom status bar, rich theming, and improved editing experience.
 
 - 🖥️ **Custom Status Bar** — Real-time footer display showing model name, thinking level, current working directory, git branch, context usage (%), token usage (↑input ↓output), and API cost — all in one glance
+- ⇄ **Model Rotation** — Cycle with `Ctrl+P` and see the actual rotation order and active model above the input in an ongoing conversation.
 - ◈ **Welcome Dashboard** — A theme-aware, rounded card brings the PI logo, version, shortcuts, resources, and model scope together. Skill and extension lists adapt to terminal width, wrap long names, and show installed npm/Git package versions.
 - 🌀 **Native Startup Initialization Progress** — Run `pi` normally: its first screen shows a gentle sweep beneath the PI logo in a centered layout with breathing room. pi-ui initializes first, and extensions appear progressively with measured session initialization times.
 - 🟢 **Inline Version Updates** — When Pi or an npm extension has a newer release, its version changes to `v1.2.0->v1.2.1`, with the new version highlighted in green. Update checks run in the background; packages without a welcome-screen row use a compact notice.
@@ -87,6 +88,12 @@ Once installed, pi-ui works **completely automatically** — no configuration re
 On startup and when opening a new conversation, the `◈ pi-ui` card features a compact two-tone PI logo, an in-frame version label, and a quick-key guide. The `more keys` hint toggles extra shortcuts without moving the logo (`Ctrl+O` by default). The `next model` hint sits beside Model scope (`Ctrl+P` by default), where `●` and a tinted background mark the active model. Both hints reflect your actual bindings; Model scope also shows providers when model IDs collide.
 
 Short skill lists sit beside Extensions when there is room. Longer lists have their own adaptive columns, and narrow terminals stack the sections without hiding labels. The dashboard respects Pi's `quietStartup` setting: `"header"` keeps the branding and quick keys; `true` hides both the dashboard and the loading animation.
+
+### Model Rotation
+
+In an ongoing conversation, `Ctrl+P` (next) or `Shift+Ctrl+P` (previous) opens a compact card just above the input. The title and shortcuts sit on the rounded border, leaving the inside for models only. Numbers and arrows show Pi's rotation order, while `●` and a tinted background mark the active model. The strip uses your real shortcuts and the available models in your configured scope, or all available models if no scope is set. For long lists, the strip keeps the active model in view as you cycle.
+
+The strip disappears after five seconds without cycling or when a new turn starts. A fresh session with a visible model scope continues to use the welcome dashboard instead. Run `python3 tests/model-cycle-pty.py` to verify the shortcuts and placement in regular and fullscreen Pi.
 
 ### Startup Progress
 
@@ -255,6 +262,7 @@ pi-ui/
 │   ├── editor.ts             # BoxedEditor component — Unicode border decoration
 │   ├── welcome.ts            # Welcome dashboard — resource bridge and adaptive lists
 │   ├── welcome-chrome.ts     # Branding, keycaps, onboarding, and model scope
+│   ├── model-cycle.ts        # Transient model rotation above the editor
 │   ├── welcome-layout.ts     # Shared loading/welcome margins and column proportions
 │   ├── resource-versions.ts  # Installed package versions from local metadata
 │   ├── update-notices.ts     # Inline Pi/package updates with green target versions
