@@ -234,10 +234,7 @@ export default function(pi) {
                             assert re.search(r'▎ Extensions  ‹\d+›', header), resources
                             assert all(name in resources['header'] for name in ['observer', 'slow-plugin']), resources
                             if commands_sent and commands[commands_sent - 1] == '/new':
-                                chat = resources['chat']
-                                assert chat.count('◈ pi-ui') == 1 and 'New conversation' in chat, chat
-                                assert all(hint in chat for hint in ['[/] commands', '[!] shell', '[/hotkeys] keys', '● Ready']), chat
-                                assert '✓ New session started' not in chat, chat
+                                assert resources['chat'].strip() == '✓ New session started', resources['chat']
                             else:
                                 assert '◈ pi-ui' not in resources['chat'], resources
                             for width, layout in resources['layouts'].items():
@@ -289,7 +286,8 @@ export default function(pi) {
             plain = ANSI.sub('', capture.decode(errors='replace'))
             assert 'Model scope:' not in plain, f'{label}: native model scope flashed outside the card'
             if commands:
-                assert 'New conversation' in plain, f'{label}: new-session card never rendered in the terminal'
+                assert '✓ New session started' in plain, f'{label}: native /new notice never rendered'
+                assert 'New conversation' not in plain, f'{label}: extra /new card rendered'
             assert '(init ' not in plain, f'{label}: completed initialization timings leaked into the welcome screen'
             assert 'show full startup help' not in plain, f'{label}: native onboarding flashed before pi-ui'
             if quiet is True:

@@ -37,7 +37,6 @@ pi-ui is a **pi-package** extension for the [pi coding agent](https://github.com
 - 🟢 **Inline Version Updates** — When Pi or an npm extension has a newer release, its version changes to `v1.2.0->v1.2.1`, with the new version highlighted in green. Update checks run in the background; packages without a welcome-screen row use a compact notice.
 - 🎨 **Catppuccin Dark Theme** — A meticulously crafted dark theme based on [Catppuccin Mocha](https://github.com/catppuccin/catppuccin) with 64+ color mappings covering syntax highlighting, markdown rendering, thinking levels, UI components, and export backgrounds
 - ✨ **Boxed Editor** — Unicode border editor (`╭─╮` style) replacing the default editor with elegant rounded corners
-- ◈ **New Conversation Card** — `/new` opens with a branded, theme-aware card and quick reminders for commands, shell mode, and keyboard shortcuts.
 - 🗂️ **Slash Submenus** — Settings, model and session pickers, authentication menus, and extension dialogs share rounded frames, with native search, keyboard navigation and nested menus.
 - ⏳ **Working Status on the Editor Border** — Pi’s native spinner and the current phase at the top left; cumulative output tokens and elapsed time at the bottom left (`↓ 1.2k tokens · 12s`).
 - 📊 **Per-Message Usage Stats** — After each assistant reply, a **token/cost/duration summary** is displayed inline (`↑271 ↓50 · $0.0017 · 󰅐 4.1s`) with a matching-width separator line. Stats are displayed only — **automatically stripped from LLM context** to avoid polluting the conversation.
@@ -136,10 +135,6 @@ The default message editor is replaced with a **BoxedEditor** that uses Unicode 
 Menus opened from `/settings`, `/model`, `/scoped-models`, `/resume`, `/login` and `/logout` use the current theme's rounded frame. Nested settings menus and extension selection, input and custom screens in the editor area follow the same style. Search, keyboard selection, Esc to return, focus and text input retain their native behavior. Extensions that draw a complete frame keep their layout.
 
 Frames adapt to terminal width and reserve one column for scrolling. With Pi installed, `python3 tests/menu-panels-pty.py` checks slash completion, nested settings, built-in selectors, extension dialogs, resizing and `/reload` in regular and fullscreen mode, without model requests. Unit checks are included in `npm test`.
-
-### New Conversation Card
-
-After a successful `/new`, pi-ui replaces Pi’s one-line notice with a rounded `◈ pi-ui` card. The card uses the active theme, shows a `● Ready` badge, and gives quick reminders for `/` commands, `!` shell mode, and `/hotkeys`. The hints wrap in narrower terminals; very narrow terminals show just the title. The card isn’t saved in session history or sent to the model. Pi still handles creating and cancelling the session.
 
 ### Message Cards
 
@@ -254,7 +249,6 @@ pi-ui/
 │   ├── ui.ts                 # UI setup — footer, BoxedEditor, message renderer
 │   ├── tool-cards.ts         # Compact tool frames, result previews, renderer compatibility
 │   ├── menu-panels.ts        # Native slash submenus and extension dialog frames
-│   ├── new-session.ts        # Branded /new card; Pi owns the session transition
 │   ├── integrations/         # Other plugin integrations, named after each plugin
 │   │   └── pi-teams.ts       # pi-teams message cards and live team panel
 │   ├── working.ts            # Working phases, output tokens, elapsed time and spinner tone
