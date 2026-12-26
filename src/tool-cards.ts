@@ -1,6 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 import { keyText, type ExtensionAPI, type Theme, type ToolDefinition } from "@earendil-works/pi-coding-agent";
-import { Box, Container, Text, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { Box, Container, getKeybindings, Text, truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { CardFrameCache, sameValues, cardEdge as edge, cardRail as rail } from "./card-frame.ts";
 
 // Structural types keep loading safe on older Pi versions without the resolver API.
@@ -62,8 +62,19 @@ function argumentText(name: string, args: unknown, expanded: boolean): string {
   return `${clean(name)}${preview ? ` ${preview}` : ""}`;
 }
 
+const EXPAND_ACTION = "app.tools.expand";
+let nativeExpansionHint: { keys: string[]; text: string } | undefined;
+
 function expansionKey(context: Context): string {
-  return context.keyText?.("app.tools.expand") ?? keyText("app.tools.expand");
+  const custom = context.keyText && context.keyText !== keyText ? context.keyText(EXPAND_ACTION) : undefined;
+  if (custom != null) return custom;
+  // All native tool cards share this shortcut. Check the binding values so a
+  // rebind still takes effect immediately, without formatting them for every card.
+  const keys = getKeybindings().getKeys(EXPAND_ACTION);
+  if (!nativeExpansionHint || !sameValues(nativeExpansionHint.keys, keys)) {
+    nativeExpansionHint = { keys, text: keyText(EXPAND_ACTION) };
+  }
+  return nativeExpansionHint.text;
 }
 
 function rightColumnWidth(width: number, keys: string): number {

@@ -1,7 +1,7 @@
 import type { ExtensionAPI, ExtensionContext, SessionStartEvent } from "@earendil-works/pi-coding-agent";
 import { Text, type KeybindingsManager } from "@earendil-works/pi-tui";
 import { BoxedEditor } from "./editor.ts";
-import { collectUsage, buildCoreFooterSections, renderCoreFooterLine, renderExtensionStatusLine } from "./footer.ts";
+import { createFooterUsageCache, buildCoreFooterSections, renderCoreFooterLine, renderExtensionStatusLine } from "./footer.ts";
 import { installWelcomeHeader } from "./welcome.ts";
 import type { WorkingIndicator } from "./working.ts";
 
@@ -39,22 +39,24 @@ export function setupCustomUI(
     return new BoxedEditor(tui, theme, keybindings, working, () => ctx.ui.theme);
   });
 
-  ctx.ui.setFooter((tui, theme, footerData) => ({
-    dispose: footerData.onBranchChange(() => tui.requestRender()),
-    render(width: number) {
-      const usage = collectUsage(ctx);
-      const coreSections = buildCoreFooterSections(theme, footerData, ctx, pi, usage);
-      const lines = [renderCoreFooterLine(width, theme, coreSections)];
-      const extensionLine = renderExtensionStatusLine(width, theme, footerData);
+  ctx.ui.setFooter((tui, theme, footerData) => {
+    const usage = createFooterUsageCache();
+    return {
+      dispose: footerData.onBranchChange(() => tui.requestRender()),
+      render(width: number) {
+        const coreSections = buildCoreFooterSections(theme, footerData, ctx, pi, usage.read(ctx));
+        const lines = [renderCoreFooterLine(width, theme, coreSections)];
+        const extensionLine = renderExtensionStatusLine(width, theme, footerData);
 
-      if (extensionLine) {
-        lines.push(extensionLine);
-      }
+        if (extensionLine) {
+          lines.push(extensionLine);
+        }
 
-      return lines;
-    },
-    invalidate() { },
-  }));
+        return lines;
+      },
+      invalidate: usage.invalidate,
+    };
+  });
 
   installWelcomeHeader(ctx, sessionStartReason, hostKeybindings);
 

@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test, type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import { createExtensionRuntime, ExtensionRunner, type Extension, type ExtensionAPI, type Theme } from "@earendil-works/pi-coding-agent";
-import { Box, Container, Text, visibleWidth, type Component } from "@earendil-works/pi-tui";
+import { createExtensionRuntime, ExtensionRunner, keyText, type Extension, type ExtensionAPI, type Theme } from "@earendil-works/pi-coding-agent";
+import { Box, Container, getKeybindings, KeybindingsManager, setKeybindings, Text, visibleWidth, type Component } from "@earendil-works/pi-tui";
 import { registerToolCards, resolveToolCard, type ToolCardContext, type ToolCardResolver } from "../src/tool-cards.ts";
 
 const theme = { fg: (_color: string, text: string) => text, bold: (text: string) => text } as Theme;
@@ -173,6 +173,24 @@ test("the tool shortcut follows the active renderer context, including after reb
   assert.match(item.result().render(80).at(-1)!, /alt\+shift\+t +fold/);
   item.update({ expanded: false, keyText: () => "" });
   assert.match(item.result().render(80).at(-1)!, /click to +open/);
+});
+
+test("existing tool cards see changes to the shared native shortcut", (t) => {
+  const previous = getKeybindings();
+  t.after(() => setKeybindings(previous));
+  const action = "app.tools.expand";
+  const bindings = new KeybindingsManager({ [action]: { defaultKeys: "ctrl+o", description: "Expand tools" } });
+  setKeybindings(bindings);
+
+  const item = fixture("bash", "fixture output", { keyText });
+  const result = item.result();
+  const initial = result.render(100);
+  assert.match(initial.at(-1)!, /ctrl\+o +expand/);
+  assert.equal(result.render(100), initial);
+  bindings.setUserBindings({ [action]: ["ctrl+k", "ctrl+t"] });
+  assert.match(result.render(100).at(-1)!, /ctrl\+k\/ctrl\+t +expand/);
+  bindings.setUserBindings({ [action]: [] });
+  assert.match(result.render(100).at(-1)!, /click to +open/);
 });
 
 test("status and shortcut fields share fixed display columns across states and durations", () => {

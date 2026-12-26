@@ -62,24 +62,49 @@ export function decorateMessage(component: NativeMessage, message: Message, getT
   const nativeRender = component.render;
   const nativeMouse = component.handleMouse;
   const nativeInvalidate = component.invalidate;
-  const frame = new CardFrameCache();
+  const prototype = Object.getPrototypeOf(component);
+  const isNative = prototype === UserMessageComponent.prototype || prototype === AssistantMessageComponent.prototype;
+  const frame = isNative ? undefined : new CardFrameCache();
+  let nativeFrame: { width: number; theme: Theme; timestamp: number | undefined; lines: string[] } | undefined;
+  function invalidateFrame() {
+    nativeFrame = undefined;
+    frame?.invalidate();
+  }
   component.invalidate = function() {
-    frame.invalidate();
+    invalidateFrame();
     nativeInvalidate.call(this);
   };
+  // Built-in messages change through updateContent (including thinking toggles),
+  // setOutputPad or invalidate. Custom components can change their rows on any render.
+  if (prototype === AssistantMessageComponent.prototype) {
+    const assistant = component as unknown as AssistantMessageComponent;
+    const updateContent = assistant.updateContent;
+    assistant.updateContent = function(...args) {
+      invalidateFrame();
+      return updateContent.apply(this, args);
+    };
+  }
   const setOutputPad = component.setOutputPad;
   if (setOutputPad) {
-    component.setOutputPad = function() { setOutputPad.call(this, 0); };
+    component.setOutputPad = function() {
+      invalidateFrame();
+      setOutputPad.call(this, 0);
+    };
     component.setOutputPad(0);
   }
   let layout: { x: number; y: number; width: number; nativeWidth: number; height: number; start: number; count: number } | undefined;
   let lastTimestamp: number | undefined;
   let time = "—";
   component.render = function(width) {
+    const theme = getTheme();
+    const timestamp = this.lastMessage?.timestamp ?? message.timestamp;
+    if (nativeFrame && nativeFrame.width === width && nativeFrame.theme === theme && nativeFrame.timestamp === timestamp) {
+      return nativeFrame.lines;
+    }
     const available = Math.max(0, Math.floor(width) - 1);
     const maxWidth = Math.floor(available * 2 / 3);
     if (!maxWidth) {
-      frame.invalidate();
+      invalidateFrame();
       layout = undefined;
       return [];
     }
@@ -88,11 +113,14 @@ export function decorateMessage(component: NativeMessage, message: Message, getT
     // Wrap once at the cap; every visible row will also fit the measured frame.
     const nativeWidth = Math.max(1, maxWidth - 4);
     const native = nativeRender.call(this, nativeWidth);
-    const theme = getTheme();
-    const timestamp = this.lastMessage?.timestamp ?? message.timestamp;
     const inputs = [width, theme, timestamp];
-    const cached = frame.get(inputs, native);
+    const cached = frame?.get(inputs, native);
     if (cached) return cached;
+    function save(lines: string[]): string[] {
+      if (frame) return frame.set(inputs, native, lines);
+      nativeFrame = { width, theme, timestamp, lines };
+      return lines;
+    }
     layout = undefined;
     let zoneStart = "";
     let zoneEnd = "";
@@ -106,7 +134,7 @@ export function decorateMessage(component: NativeMessage, message: Message, getT
     while (start < end && !stripVTControlCharacters(rows[start]).trim()) start++;
     while (end > start && !stripVTControlCharacters(rows[end - 1]).trim()) end--;
     // Tool-call-only assistant messages have no visible message bubble.
-    if (start === end) return frame.set(inputs, native, []);
+    if (start === end) return save([]);
     if (timestamp !== lastTimestamp) {
       lastTimestamp = timestamp;
       time = clock(timestamp);
@@ -125,11 +153,11 @@ export function decorateMessage(component: NativeMessage, message: Message, getT
     const body = content.map((line) => cardRail(truncateToWidth(line, innerWidth, ""), cardWidth, theme, color));
     const footer = cardEdge(cardWidth, "╰", "╯", theme.fg("dim", time), theme, color, user ? "right" : "left");
     layout = { x: x + 2, y: gap + 1, width: innerWidth, nativeWidth, height: native.length, start, count: end - start };
-    return frame.set(inputs, native, [...(gap ? [""] : []), zoneStart + prefix + header, ...body.map((line) => prefix + line), zoneEnd + prefix + footer]);
+    return save([...(gap ? [""] : []), zoneStart + prefix + header, ...body.map((line) => prefix + line), zoneEnd + prefix + footer]);
   };
   if (nativeMouse) component.handleMouse = function(event) {
     if (!layout || event.x < layout.x || event.x >= layout.x + layout.width || event.y < layout.y || event.y >= layout.y + layout.count) return undefined;
-    frame.invalidate();
+    invalidateFrame();
     return nativeMouse.call(this, { ...event, x: event.x - layout.x, y: event.y - layout.y + layout.start, width: layout.nativeWidth, height: layout.height });
   };
 }

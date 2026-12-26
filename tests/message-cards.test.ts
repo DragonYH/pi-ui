@@ -133,19 +133,24 @@ test("missing timestamps stay unknown and native error content is retained", () 
   assert(rendered.includes("╰─ — "));
 });
 
-test("history message redraws reuse framing without restyling native Markdown", () => {
+test("history message redraws reuse framing without rendering native children again", () => {
   let styling = 0;
   const counted = { ...theme, fg: (_color: string, text: string) => { styling++; return text; } } as Theme;
   for (const user of [true, false]) {
     const component = user ? new UserMessageComponent("**History** 中文 🧪\n" + "body ".repeat(80))
       : new AssistantMessageComponent(assistant("**History** 中文 🧪\n\n```ts\nconst value = 42;\n```"));
+    let nativeRenders = 0;
+    const render = component.render.bind(component);
+    component.render = (width) => { nativeRenders++; return render(width); };
     decorateMessage(component as unknown as Parameters<typeof decorateMessage>[0], { role: user ? "user" : "assistant", timestamp }, () => counted);
     const first = component.render(100);
     const initialStyling = styling;
     for (let frame = 0; frame < 20; frame++) assert.equal(component.render(100), first);
-    assert.equal(styling, initialStyling, "unchanged native rows skip message measurement, truncation, and frame styling");
+    assert.equal(nativeRenders, 1, "input-only redraws do not walk historical Markdown or compare its rows");
+    assert.equal(styling, initialStyling);
     component.invalidate();
     const refreshed = component.render(100);
+    assert.equal(nativeRenders, 2);
     assert.notEqual(refreshed, first);
     assert.deepEqual(refreshed, first);
     assert(styling > initialStyling);

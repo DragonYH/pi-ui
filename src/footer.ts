@@ -20,12 +20,15 @@ type UsageTotals = {
   cost: number;
 };
 
-export function collectUsage(ctx: ExtensionContext): UsageTotals {
+type FooterUsage = { totals: UsageTotals; context: string };
+type SessionManager = ExtensionContext["sessionManager"];
+
+function collectUsage(sessionManager: SessionManager): UsageTotals {
   let input = 0;
   let output = 0;
   let cost = 0;
 
-  for (const entry of ctx.sessionManager.getBranch()) {
+  for (const entry of sessionManager.getBranch()) {
     if (entry.type !== 'message' || entry.message.role !== 'assistant') {
       continue;
     }
@@ -77,8 +80,7 @@ function getCostLabel(cost: number): string {
   return cost > 0 ? cost.toFixed(4) : '-';
 }
 
-function getContextLabel(ctx: ExtensionContext): string {
-  const usageInfo = ctx.getContextUsage?.();
+function getContextLabel(usageInfo: ReturnType<ExtensionContext["getContextUsage"]>): string {
   if (!usageInfo) {
     return '-';
   }
@@ -105,6 +107,32 @@ function getContextLabel(ctx: ExtensionContext): string {
   return `${clamped.toFixed(clamped >= 10 ? 0 : 1)}%`;
 }
 
+export function createFooterUsageCache() {
+  let previous: {
+    manager: SessionManager;
+    leaf: ReturnType<SessionManager["getLeafEntry"]>;
+    model: ExtensionContext["model"];
+    contextWindow: number | undefined;
+    usage: FooterUsage;
+  } | undefined;
+  return {
+    read(ctx: Pick<ExtensionContext, "sessionManager" | "model" | "getContextUsage">): FooterUsage {
+      const manager = ctx.sessionManager;
+      const leaf = manager.getLeafEntry();
+      const model = ctx.model;
+      const contextWindow = model?.contextWindow;
+      // On Pi's append-only tree, a leaf determines the entire active branch.
+      // Use entry identity, not just the ID, in case the manager reloads the session.
+      if (previous && previous.manager === manager && previous.leaf === leaf
+          && previous.model === model && previous.contextWindow === contextWindow) return previous.usage;
+      const usage = { totals: collectUsage(manager), context: getContextLabel(ctx.getContextUsage?.()) };
+      previous = { manager, leaf, model, contextWindow, usage };
+      return usage;
+    },
+    invalidate() { previous = undefined; },
+  };
+}
+
 function formatBadge(label: string, value: string): string {
   return `${label}${value}`;
 }
@@ -120,7 +148,7 @@ export function buildCoreFooterSections(
   footerData: ReadonlyFooterDataProvider,
   ctx: ExtensionContext,
   pi: ExtensionAPI,
-  usage: UsageTotals,
+  usage: FooterUsage,
 ): string[] {
   const gitBranch = footerData.getGitBranch();
 
@@ -129,9 +157,9 @@ export function buildCoreFooterSections(
     formatBadge(theme.fg('accent', ` ${FOOTER_ICONS.thinking} `), theme.fg('muted', getThinkingLabel(pi))),
     formatBadge(theme.fg('accent', ` ${FOOTER_ICONS.cwd} `), theme.fg('muted', getCwdLabel(ctx.cwd))),
     formatBadge(theme.fg('accent', ` ${FOOTER_ICONS.branch} `), theme.fg('muted', gitBranch || '-')),
-    formatBadge(theme.fg('accent', ` ${FOOTER_ICONS.context} `), theme.fg('muted', getContextLabel(ctx))),
-    formatBadge(theme.fg('accent', ` ${FOOTER_ICONS.usage} `), theme.fg('muted', getUsageLabel(usage))),
-    formatBadge(theme.fg('accent', ` ${FOOTER_ICONS.cost} `), theme.fg('muted', getCostLabel(usage.cost))),
+    formatBadge(theme.fg('accent', ` ${FOOTER_ICONS.context} `), theme.fg('muted', usage.context)),
+    formatBadge(theme.fg('accent', ` ${FOOTER_ICONS.usage} `), theme.fg('muted', getUsageLabel(usage.totals))),
+    formatBadge(theme.fg('accent', ` ${FOOTER_ICONS.cost} `), theme.fg('muted', getCostLabel(usage.totals.cost))),
   ];
 }
 
