@@ -87,7 +87,7 @@ Once installed, pi-ui works **completely automatically** — no configuration re
 
 On startup and when opening a new conversation, the `◈ pi-ui` card features a compact two-tone PI logo, an in-frame version label, and a quick-key guide. The `more keys` hint toggles extra shortcuts without moving the logo (`Ctrl+O` by default). The `next model` hint sits beside Model scope (`Ctrl+P` by default), where `●` and a tinted background mark the active model. Both hints reflect your actual bindings; Model scope also shows providers when model IDs collide.
 
-Short skill lists sit beside Extensions when there is room. Longer lists have their own adaptive columns, and narrow terminals stack the sections without hiding labels. The dashboard respects Pi's `quietStartup` setting: `"header"` keeps the branding and quick keys; `true` hides both the dashboard and the loading animation.
+Context, Prompts, Themes (when present), Skills, and Extensions each have their own section. On wide terminals, their dividers line up with Quick keys, and items wrap to the right. The Packages list uses the available width to lay out columns with aligned plugin names and version numbers. On narrow terminals, each list sits below its heading. The dashboard respects Pi's `quietStartup` setting: `"header"` keeps the branding and quick keys; `true` hides both the dashboard and the loading animation.
 
 ### Model Rotation
 

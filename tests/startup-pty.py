@@ -25,39 +25,80 @@ SKILLS = [
     'verify-rust-module-with-existing-dependencies', 'verify-subagent-output',
     'verify-pi-message-cards', 'verify-pi-tool-card-renderers', 'verify-pi-ui-startup-resources',
 ]
-PACKAGES = [
-    '@fixture/rpiv-ask-user-question', '@fixture/rpiv-todo', '@fixture/rpiv-btw',
-    '@fixture/pi-hermes-memory', '@fixture/pi-balance', '@fixture/pi-hypa',
-    '@fixture/pi-tps-extensions',
-]
+PACKAGES = {
+    '@fixture/rpiv-ask-user-question': '1.2.3', '@fixture/rpiv-todo': '1.2.300', '@fixture/rpiv-btw': '1.2.3',
+    '@fixture/pi-hermes-memory': '10.20.30', '@fixture/pi-balance': '1.2.3', '@fixture/pi-hypa': '1.2.3',
+    '@fixture/pi-tps-extensions': '1.2.3',
+}
 MODELS = ['fixture-alpha', 'fixture-beta', 'fixture-gamma-long-model-identifier']
 ANSI = re.compile(r'\x1b\[[0-?]*[ -/]*[@-~]')
-PANE_GUTTER = re.compile(r' {2,}[│╵](?: |$)')
+CARD_BODY = re.compile(r'\s*│ (.*) │')
+RESOURCE_SEPARATOR = '  ·  '
+PACKAGE_ENTRY = re.compile(r'(\S+) {2,}(v\S+)')
 
 
-def resource_rows(header, title):
-    lines = header.splitlines()
-    start = next(index for index, line in enumerate(lines) if f'▎ {title}' in line)
-    if title == 'Extensions':
-        start = next(index for index in range(start + 1, len(lines)) if 'Packages ·' in lines[index])
-    end = next((index for index in range(start + 1, len(lines)) if re.search(r'▎ (Skills|Extensions|Model scope)|Source paths ·|╰', lines[index])), len(lines))
-    return [re.sub(r'^\s*│ | │$', '', line).rstrip() for line in lines[start + 1:end]]
+def aligned_resource_rows(header, skill_count, extension_count):
+    lines = [line[:match.end(1)].rstrip() for line in header.splitlines() if (match := CARD_BODY.fullmatch(line))]
+    quick_keys = next(line for line in lines if '▎ Quick keys' in line)
+    left = quick_keys.index('│ ') + 2
+    content_start = quick_keys.index('▎ Quick keys')
+    rail = content_start - 2
+    assert quick_keys[rail:content_start] == '│ ', quick_keys
+    start = next(index for index, line in enumerate(lines) if line[left:].startswith('▎ Skills '))
+    extension_start = next(index for index, line in enumerate(lines) if line[left:].startswith('▎ Extensions '))
+    end = next(index for index, line in enumerate(lines) if line[left:].startswith('▎ Model scope '))
+    assert start < extension_start < end, header
+    blank = quick_keys[:left].rstrip()
+    assert lines[extension_start - 1] == blank, header
+    assert lines[end - 1] == blank, header
+
+    def pane_contents(rows, title):
+        assert rows, header
+        contents = []
+        for index, line in enumerate(rows):
+            expected_rail = '│'
+            if len(rows) > 1:
+                expected_rail = '╷' if index == 0 else '╵' if index == len(rows) - 1 else '│'
+            assert line[:left] == quick_keys[:left] and line[rail:content_start] == expected_rail + ' ', line
+            assert line[left:rail] == (title + ' ' if index == 0 else ' ' * (rail - left)), line
+            content = line[content_start:]
+            assert content and not content.startswith(' '), line
+            contents.append(content)
+        return contents
+
+    return (
+        pane_contents(lines[start:extension_start - 1], f'▎ Skills      ‹{skill_count:02}›'),
+        pane_contents(lines[extension_start:end - 1], f'▎ Extensions  ‹{extension_count:02}›'),
+    )
 
 
-def resource_labels(rows):
-    offsets = sorted({match.start() for row in rows for match in re.finditer('• ', row)})
-    labels = []
-    for index, offset in enumerate(offsets):
-        items = []
-        end = offsets[index + 1] if index + 1 < len(offsets) else None
-        for row in rows:
-            cell = row[offset:end].rstrip()
-            if cell.startswith('• '):
-                items.append(cell[2:])
-            elif cell.strip() and items:
-                items[-1] += cell.strip()
-        labels.extend(items)
-    return labels
+def assert_resource_layout(header, skills, source_count, label):
+    skill_rows, extension_rows = aligned_resource_rows(header, len(skills), len(PACKAGES) + source_count)
+    skill_labels = [name for row in skill_rows for name in row.split(RESOURCE_SEPARATOR)]
+    assert skill_labels == sorted(skills), skill_rows  # Pi's native compact list sorts these names.
+    assert any(RESOURCE_SEPARATOR in row for row in skill_rows), f'{label}: no skills share a row'
+
+    assert extension_rows[0] == f'Packages     ‹{len(PACKAGES):02}›', extension_rows
+    source_heading = f'Source paths ‹{source_count:02}›'
+    assert source_heading in extension_rows, extension_rows
+    source_start = extension_rows.index(source_heading)
+    package_rows = extension_rows[1:source_start]
+    assert sum(RESOURCE_SEPARATOR in row for row in package_rows) >= 2, f'{label}: no repeated grid columns'
+    package_labels = []
+    columns = {}
+    # Package fixture text is ASCII; the middle-dot separator and badge delimiters each occupy one cell.
+    for row in package_rows:
+        offset = 0
+        for column, cell in enumerate(row.split(RESOURCE_SEPARATOR)):
+            entry = PACKAGE_ENTRY.fullmatch(cell.rstrip())
+            assert entry, row
+            package_labels.append(entry.groups())
+            starts = (offset, offset + entry.start(2))
+            assert columns.setdefault(column, starts) == starts, (label, row, column, starts)
+            offset += len(cell) + len(RESOURCE_SEPARATOR)
+    assert package_labels == [(name, f'v{PACKAGES[name]}') for name in sorted(PACKAGES)], package_rows
+    source_rows = extension_rows[source_start + 1:]
+    assert all(any(name in row for row in source_rows) for name in ['observer', 'slow-plugin']), source_rows
 
 
 def digest(path):
@@ -153,10 +194,10 @@ export default function(pi) {
         (agent / 'keybindings.json').write_text(json.dumps({
             'app.model.cycleForward': ['alt+j'], 'app.tools.expand': ['alt+t'],
         }))
-        for name in PACKAGES:
+        for name, version in PACKAGES.items():
             package = agent / 'npm/node_modules' / name
             package.mkdir(parents=True)
-            (package / 'package.json').write_text(json.dumps({'name': name, 'version': '1.2.3', 'pi': {'extensions': ['./index.ts']}}))
+            (package / 'package.json').write_text(json.dumps({'name': name, 'version': version, 'pi': {'extensions': ['./index.ts']}}))
             (package / 'index.ts').write_text('export default function() {}\n')
         for name in skills:
             skill = agent / 'skills' / name
@@ -212,27 +253,12 @@ export default function(pi) {
                         if not failing and not quiet:
                             header = resources['header']
                             assert not resources['nativeAttached'], f'{label}: native comma list returned after {commands[:commands_sent]}'
-                            assert f'▎ Skills  ‹{len(skills):02}›' in header, resources
                             for expected in ['╭─ ◈ pi-ui', '▎ Quick keys  ·  ▸ [Alt+T] more keys', '› Ask Pi', f'Pi v{pi_version}',
-                                             '▎ Model scope  ‹03›  ·  [Alt+J] next model', MODELS[0] + ':medium', *MODELS[1:]]:
+                                             '▎ Model scope ‹03›  ·  [Alt+J] next model', MODELS[0] + ':medium', *MODELS[1:]]:
                                 assert expected in header, f'{label}: {expected} absent from {header}'
                             assert resources['headerTree'].count('Model scope') == 1, resources
                             assert 'Model scope:' not in resources['headerTree'], resources
-                            skill_rows = resource_rows(header, 'Skills')
-                            package_rows = resource_rows(header, 'Extensions')
-                            if compact:
-                                assert re.search(r'▎ Skills .*╷ ▎ Extensions', header), header
-                                skill_rows = [PANE_GUTTER.split(row, maxsplit=1)[0] for row in skill_rows]
-                                package_rows = [PANE_GUTTER.split(row, maxsplit=1)[-1] for row in package_rows]
-                            else:
-                                assert any(row.count('• ') >= 2 for row in skill_rows), f'{label}: Skills unexpectedly collapsed to one column'
-                            skill_labels = sorted(resource_labels(skill_rows))
-                            package_labels = sorted(re.sub(r'\s+', '', label) for label in resource_labels(package_rows))
-                            assert skill_labels == sorted(skills), (skill_rows, skill_labels)
-                            assert package_labels == sorted(f'{name}v1.2.3' for name in PACKAGES), (package_rows, package_labels)
-                            assert any(row.count('• ') >= 2 for row in package_rows), f'{label}: Extensions unexpectedly collapsed to one column'
-                            assert re.search(r'▎ Extensions  ‹\d+›', header), resources
-                            assert all(name in resources['header'] for name in ['observer', 'slow-plugin']), resources
+                            assert_resource_layout(header, skills, len(extensions), label)
                             if commands_sent and commands[commands_sent - 1] == '/new':
                                 assert resources['chat'].strip() == '✓ New session started', resources['chat']
                             else:

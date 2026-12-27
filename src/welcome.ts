@@ -21,6 +21,7 @@ import {
 import { getStartupProgress } from "./startup/progress.ts";
 import { cardEdge, cardRail } from "./card-frame.ts";
 import {
+  flowWelcomeEntries,
   joinWelcomePanes,
   renderWelcomeMasthead,
   renderWelcomeModelScope,
@@ -52,12 +53,6 @@ import {
 // ---------------------------------------------------------------------------
 
 export { BRAND_COLUMN_WIDTH, GRID_COLUMN_GAP, MIN_RESOURCE_COLUMN_WIDTH } from "./welcome-layout.ts";
-// 列表自动多列时每列最多行数
-export const MAX_LIST_ROWS_PER_COLUMN = 6;
-// 多列列表中每列的最小宽度
-export const MIN_LIST_COLUMN_WIDTH = 22;
-// 多列列表中列与列的间距
-export const LIST_COLUMN_GAP = 2;
 // 资源面板轮询间隔
 export const RESOURCE_POLL_INTERVAL_MS = 50;
 // 资源面板捕获的最大重试次数
@@ -599,11 +594,6 @@ function restoreResourcePanel(
 // 布局渲染
 // ---------------------------------------------------------------------------
 
-function padToWidth(text: string, width: number): string {
-  const clipped = truncateToWidth(text, width, "");
-  return clipped + " ".repeat(Math.max(0, width - visibleWidth(clipped)));
-}
-
 function wrapPrefixed(prefix: string, text: string, width: number): string[] {
   const prefixWidth = visibleWidth(prefix);
   if (width <= prefixWidth) return wrapTextWithAnsi(text, width);
@@ -615,349 +605,234 @@ function wrapPrefixed(prefix: string, text: string, width: number): string[] {
   );
 }
 
-function formatResourceItem(item: string, theme: Theme, nameWidth = 0): string {
+interface ResourceItemParts {
+  name: string;
+  tail: string;
+}
+
+function formatResourceItemParts(item: string, theme: Theme): ResourceItemParts {
   const versioned = item.match(/^(.*?) {2}v(\S+)(.*)$/);
-  if (!versioned) return theme.fg("text", item);
+  if (!versioned) return { name: theme.fg("text", item), tail: "" };
   const [, name, versions, revision] = versioned;
   const [current, latest] = versions.split("->v");
-  const padding = " ".repeat(Math.max(2, nameWidth - visibleWidth(name) + 2));
-  return `${theme.fg("text", name)}${padding}${formatVersionChange(current, latest, theme)}${theme.fg("dim", revision)}`;
+  return {
+    name: theme.fg("text", name),
+    tail: formatVersionChange(current, latest, theme) + theme.fg("dim", revision),
+  };
 }
 
-function versionedNameWidth(items: string[]): number {
-  return items.reduce((width, item) => {
-    const name = item.match(/^(.*?) {2}v\S/)?.[1];
-    return name ? Math.max(width, visibleWidth(name)) : width;
-  }, 0);
+function joinResourceItem({ name, tail }: ResourceItemParts, namePadding = 0): string {
+  return tail ? name + " ".repeat(namePadding + 2) + tail : name;
 }
 
-function appendSingleColumnRows(
-  lines: string[],
-  items: string[],
-  theme: Theme,
-  columnWidth: number,
-): void {
-  const nameWidth = versionedNameWidth(items);
-  for (const item of items) {
-    const aligned = formatResourceItem(item, theme, nameWidth);
-    lines.push(
-      ...wrapPrefixed(
-        theme.fg("dim", "  • "),
-        visibleWidth(aligned) <= columnWidth - 4
-          ? aligned
-          : formatResourceItem(item, theme),
-        columnWidth,
-      ),
-    );
-  }
+function formatResourceItem(item: string, theme: Theme): string {
+  return joinResourceItem(formatResourceItemParts(item, theme));
 }
 
-function getColumnWidths(listWidth: number, columnCount: number): number[] {
-  const totalCellWidth = listWidth - LIST_COLUMN_GAP * (columnCount - 1);
-  const baseCellWidth = Math.floor(totalCellWidth / columnCount);
-  const widerCellCount = totalCellWidth % columnCount;
-  return Array.from(
-    { length: columnCount },
-    (_, index) => baseCellWidth + (index < widerCellCount ? 1 : 0),
-  );
-}
-
-function canUseThreeColumns(items: string[], columnWidth: number): boolean {
-  const listWidth = Math.max(1, columnWidth - 2);
-  const fittingColumns = Math.floor(
-    (listWidth + LIST_COLUMN_GAP) / (MIN_LIST_COLUMN_WIDTH + LIST_COLUMN_GAP),
-  );
-  if (fittingColumns < 3) return false;
-
-  const rowsPerColumn = Math.ceil(items.length / 3);
-  const cellWidths = getColumnWidths(listWidth, 3);
-  return items.every((item, index) => {
-    const column = Math.floor(index / rowsPerColumn);
-    return visibleWidth(`• ${item}`) <= (cellWidths[column] ?? 0);
-  });
-}
-
-function getSharedMultiColumnCount(
-  resources: WelcomeResources,
-  columnWidth: number,
-): 2 | 3 {
-  const packageExtensions = new Set(
-    resources.packageExtensions ??
-      resources.vendoredExtensions ??
-      resources.extensions.filter((name) => name.startsWith("@")),
-  );
-  const sourceExtensions = new Set(resources.sourceExtensions ?? []);
-  const localExtensions = resources.extensions.filter(
-    (name) => !packageExtensions.has(name) && !sourceExtensions.has(name),
-  );
-  const multiColumnLists = [resources.skills, localExtensions].filter(
-    (items) => items.length > MAX_LIST_ROWS_PER_COLUMN,
-  );
-  return multiColumnLists.every((items) =>
-    canUseThreeColumns(items, columnWidth),
-  )
-    ? 3
-    : 2;
-}
-
-function appendColumnRows(
-  lines: string[],
-  items: string[],
-  theme: Theme,
-  columnWidth: number,
-  sharedColumnCount?: 2 | 3,
-): void {
-  const listWidth = Math.max(1, columnWidth - 2);
-  const desiredColumns = Math.ceil(items.length / MAX_LIST_ROWS_PER_COLUMN);
-  const fittingColumns = Math.max(
-    1,
-    Math.floor((listWidth + LIST_COLUMN_GAP) / (MIN_LIST_COLUMN_WIDTH + LIST_COLUMN_GAP)),
-  );
-  const requestedColumns =
-    sharedColumnCount && items.length > MAX_LIST_ROWS_PER_COLUMN
-      ? sharedColumnCount
-      : desiredColumns;
-  let columnCount = Math.min(requestedColumns, fittingColumns);
-  // Prefer two readable columns before wrapping long names within each cell.
-  while (columnCount > 2) {
-    const rowCount = Math.ceil(items.length / columnCount);
-    const widths = getColumnWidths(listWidth, columnCount);
-    if (items.every((item, index) =>
-      visibleWidth(`• ${item}`) <= (widths[Math.floor(index / rowCount)] ?? 0),
-    )) break;
-    columnCount -= 1;
-  }
-
-  if (columnCount <= 1) {
-    appendSingleColumnRows(lines, items, theme, columnWidth);
-    return;
-  }
-
-  const rowsPerColumn = Math.ceil(items.length / columnCount);
-  const cellWidths = getColumnWidths(listWidth, columnCount);
-  const nameWidths = cellWidths.map((_, column) =>
-    versionedNameWidth(items.slice(column * rowsPerColumn, (column + 1) * rowsPerColumn)),
-  );
-
-  for (let row = 0; row < rowsPerColumn; row += 1) {
-    const cells = cellWidths.map((cellWidth, column) => {
-      const item = items[column * rowsPerColumn + row];
-      if (!item) return [];
-      const aligned = formatResourceItem(item, theme, nameWidths[column]);
-      const label = visibleWidth(aligned) <= cellWidth - 2
-        ? aligned : formatResourceItem(item, theme);
-      return wrapPrefixed(theme.fg("dim", "• "), label, cellWidth);
-    });
-    const height = Math.max(...cells.map((cell) => cell.length));
-    for (let line = 0; line < height; line += 1) {
-      const parts = cells.map((cell, column) =>
-        padToWidth(cell[line] ?? "", cellWidths[column]),
-      );
-      lines.push(`  ${parts.join(" ".repeat(LIST_COLUMN_GAP))}`.trimEnd());
-    }
-  }
+function renderSingleColumnRows(items: string[], theme: Theme, width: number): string[] {
+  if (items.length === 0) return [theme.fg("dim", "  (none)")];
+  const prefix = theme.fg("dim", "  • ");
+  return items.flatMap((item) => wrapPrefixed(prefix, formatResourceItem(item, theme), width));
 }
 
 function appendSection(
   lines: string[],
   title: WelcomeSection,
-  body: string[],
+  count: number,
+  rows: string[],
   theme: Theme,
-  columnWidth: number,
-  singleColumn = false,
-  sharedColumnCount?: 2 | 3,
+  width: number,
 ): void {
   if (lines.length > 0) lines.push("");
-  lines.push(...renderWelcomeRibbon(welcomeRibbon(title, theme, body.length), columnWidth, theme));
-
-  if (body.length === 0) {
-    lines.push(theme.fg("dim", "  (none)"));
-    return;
-  }
-
-  if (singleColumn) appendSingleColumnRows(lines, body, theme, columnWidth);
-  else appendColumnRows(lines, body, theme, columnWidth, sharedColumnCount);
+  lines.push(...renderWelcomeRibbon(welcomeRibbon(title, theme, count, width), width, theme), ...rows);
 }
 
-function appendExtensionsSection(
-  lines: string[],
-  extensions: string[],
-  packageExtensionNames: string[] | undefined,
-  sourceExtensionNames: string[] | undefined,
-  theme: Theme,
-  columnWidth: number,
-  sharedColumnCount: 2 | 3,
-): void {
-  if (lines.length > 0) lines.push("");
-  lines.push(...renderWelcomeRibbon(welcomeRibbon("Extensions", theme, extensions.length), columnWidth, theme));
+interface PackageColumnWidths {
+  nameWidth: number;
+  tailWidth: number;
+}
 
-  if (extensions.length === 0) {
-    lines.push(theme.fg("dim", "  (none)"));
-    return;
+interface ExtensionEntry extends ResourceItemParts, PackageColumnWidths {
+  width: number;
+}
+
+function resourceItemWidth({ nameWidth, tailWidth }: PackageColumnWidths): number {
+  return nameWidth + (tailWidth ? 2 + tailWidth : 0);
+}
+
+function findPackageVersionAlignment(entries: ExtensionEntry[], width: number): number {
+  // Find the start shared by the most versions; on a tie, favor wider names over longer tails.
+  const changes = new Map<number, number>();
+  for (const { nameWidth, tailWidth } of entries) {
+    const lastNameWidth = width - 2 - tailWidth;
+    if (!tailWidth || nameWidth > lastNameWidth) continue;
+    changes.set(nameWidth, (changes.get(nameWidth) ?? 0) + 1);
+    changes.set(lastNameWidth + 1, (changes.get(lastNameWidth + 1) ?? 0) - 1);
   }
+  let bestNameWidth = 0;
+  let best = 0;
+  let overlap = 0;
+  for (const [nameWidth, change] of [...changes].sort(([a], [b]) => a - b)) {
+    overlap += change;
+    if (overlap > 0 && overlap >= best) {
+      best = overlap;
+      bestNameWidth = nameWidth;
+    }
+  }
+  return bestNameWidth;
+}
+
+function renderPackageRows(entries: ExtensionEntry[], separator: string, width: number): string[] {
+  const blocks: { entries: ExtensionEntry[]; oversized: boolean }[] = [];
+  let longestRun = 0;
+  let minWidth = Infinity;
+  for (const entry of entries) {
+    const previous = blocks.at(-1);
+    const oversized = entry.width > width;
+    const block = !oversized && previous && !previous.oversized ? previous : { entries: [], oversized };
+    if (block !== previous) blocks.push(block);
+    block.entries.push(entry);
+    if (!oversized) {
+      longestRun = Math.max(longestRun, block.entries.length);
+      minWidth = Math.min(minWidth, entry.width);
+    }
+  }
+
+  const gap = visibleWidth(separator);
+  const maxColumns = Math.min(longestRun, Math.floor((width + gap) / (minWidth + gap)));
+  let columns: PackageColumnWidths[] = [];
+  for (let count = maxColumns; count > 0; count--) {
+    const candidate = Array.from({ length: count }, () => ({ nameWidth: 0, tailWidth: 0 }));
+    let used = (count - 1) * gap;
+    for (const { entries, oversized } of blocks) {
+      if (oversized) continue;
+      for (const [index, entry] of entries.entries()) {
+        const column = candidate[index % count];
+        const previousWidth = resourceItemWidth(column);
+        column.nameWidth = Math.max(column.nameWidth, entry.nameWidth);
+        column.tailWidth = Math.max(column.tailWidth, entry.tailWidth);
+        used += resourceItemWidth(column) - previousWidth;
+        if (used > width) break;
+      }
+      if (used > width) break;
+    }
+    if (used <= width) {
+      columns = candidate;
+      break;
+    }
+  }
+
+  // The widest name and tail can belong to different entries, even in one column.
+  const alignment = columns.length ? 0 : findPackageVersionAlignment(entries, width);
+  return blocks.flatMap(({ entries, oversized }) => {
+    if (oversized) return wrapTextWithAnsi(joinResourceItem(entries[0]), width);
+    if (!columns.length) return entries.map((entry) => {
+      const padding = alignment - entry.nameWidth;
+      return joinResourceItem(entry, padding >= 0 && entry.width + padding <= width ? padding : 0);
+    });
+    const rows: string[] = [];
+    for (let first = 0; first < entries.length; first += columns.length) {
+      const row = entries.slice(first, first + columns.length);
+      rows.push(row.map((entry, index) => {
+        const column = columns[index];
+        const namePadding = entry.tail ? column.nameWidth - entry.nameWidth : 0;
+        const label = joinResourceItem(entry, namePadding);
+        return index === row.length - 1 ? label : label + " ".repeat(resourceItemWidth(column) - entry.width - namePadding);
+      }).join(separator));
+    }
+    return rows;
+  });
+}
+
+function renderNarrowExtensionEntries(entries: ExtensionEntry[], theme: Theme, width: number): string[] {
+  const prefix = theme.fg("dim", width >= 6 ? "  • " : width >= 4 ? "• " : "");
+  const room = width - visibleWidth(prefix);
+  const target = findPackageVersionAlignment(entries, room);
+  return entries.flatMap((entry) => {
+    const padding = target - entry.nameWidth;
+    const namePadding = entry.tail && padding >= 0 && entry.width + padding <= room ? padding : 0;
+    return wrapPrefixed(prefix, joinResourceItem(entry, namePadding), width);
+  });
+}
+
+function renderExtensionRows(resources: WelcomeResources, theme: Theme, width: number, inline: boolean): string[] {
+  const { extensions } = resources;
+  if (extensions.length === 0) return [theme.fg("dim", inline ? "(none)" : "  (none)")];
 
   const packageExtensions = new Set(
     // Keep direct callers that provide only `extensions` backward compatible.
-    packageExtensionNames ?? extensions.filter((name) => name.startsWith("@")),
+    resources.packageExtensions ?? resources.vendoredExtensions ?? extensions.filter((name) => name.startsWith("@")),
   );
-  const sourceExtensions = new Set(sourceExtensionNames ?? []);
-  const localExtensions = extensions.filter(
-    (name) => !packageExtensions.has(name) && !sourceExtensions.has(name),
-  );
-  const installedPackageExtensions = extensions.filter((name) =>
-    packageExtensions.has(name),
-  );
-  const linkedSourceExtensions = extensions.filter((name) =>
-    sourceExtensions.has(name),
-  );
-  type ExtensionGroup = {
-    title: string;
-    items: string[];
-    multiColumn: boolean;
-  };
-  const groups: ExtensionGroup[] = [
-    { title: "Local", items: localExtensions, multiColumn: true },
-    {
-      title: "Packages",
-      items: installedPackageExtensions,
-      multiColumn: true,
-    },
-    {
-      title: "Source paths",
-      items: linkedSourceExtensions,
-      multiColumn: false,
-    },
+  const sourceExtensions = new Set(resources.sourceExtensions ?? []);
+  const groups = [
+    { title: "Local", items: extensions.filter((name) => !packageExtensions.has(name) && !sourceExtensions.has(name)) },
+    { title: "Packages", items: extensions.filter((name) => packageExtensions.has(name)) },
+    { title: "Source paths", items: extensions.filter((name) => sourceExtensions.has(name)) },
   ].filter(({ items }) => items.length > 0);
 
-  for (const [index, group] of groups.entries()) {
-    if (index > 0) lines.push("");
-    const branch = index === groups.length - 1 ? "└─" : "├─";
-    lines.push(...wrapPrefixed(
-      theme.fg("borderAccent", `  ${branch} `),
-      theme.fg("muted", `${group.title} · ${group.items.length}`),
-      columnWidth,
-    ));
-    if (group.multiColumn) {
-      appendColumnRows(
-        lines,
-        group.items,
-        theme,
-        columnWidth,
-        sharedColumnCount,
-      );
-    } else {
-      appendSingleColumnRows(lines, group.items, theme, columnWidth);
+  const separator = theme.fg("dim", "  ·  ");
+  const titleWidth = Math.max(...groups.map(({ title }) => visibleWidth(title)));
+  const badgeFor = (count: number) => `‹${String(count).padStart(2, "0")}›`;
+  const badgeWidth = Math.max(...groups.map(({ items }) => visibleWidth(badgeFor(items.length))));
+  const headingWidth = titleWidth + 1 + badgeWidth;
+  const align = headingWidth <= width;
+  const inset = !inline && headingWidth + 2 <= width ? "  " : "";
+  return groups.flatMap(({ title, items }, index) => {
+    const badge = badgeFor(items.length);
+    const space = align ? headingWidth - visibleWidth(title) - visibleWidth(badge) : 1;
+    const heading = inset + theme.fg("muted", title) + " ".repeat(space) + theme.fg("dim", badge);
+    const entries = items.map((item): ExtensionEntry => {
+      const parts = formatResourceItemParts(item, theme);
+      const widths = { nameWidth: visibleWidth(parts.name), tailWidth: visibleWidth(parts.tail) };
+      return { ...parts, ...widths, width: resourceItemWidth(widths) };
+    });
+    if (!inline) {
+      return [
+        ...(index > 0 ? [""] : []),
+        ...wrapTextWithAnsi(heading, width),
+        ...renderNarrowExtensionEntries(entries, theme, width),
+      ];
     }
-  }
+
+    if (title === "Packages") return [heading, ...renderPackageRows(entries, separator, width)];
+
+    const labels = entries.map((entry) => joinResourceItem(entry));
+    if (title === "Local") {
+      const indent = visibleWidth(heading) + 2;
+      if (entries.every((entry) => entry.width <= width - indent)) {
+        const [first, ...rest] = flowWelcomeEntries(labels, separator, width - indent);
+        return [`${heading}  ${first}`, ...rest.map((row) => " ".repeat(indent) + row)];
+      }
+    }
+    return [heading, ...flowWelcomeEntries(labels, separator, width)];
+  });
 }
 
-function appendResourceSection(
-  lines: string[],
-  title: WelcomeSection,
+function renderOptionalResourceSections(
   resources: WelcomeResources,
   theme: Theme,
   columnWidth: number,
-  sharedColumnCount: 2 | 3,
-): void {
-  if (title === "Extensions") {
-    appendExtensionsSection(
-      lines,
-      resources.extensions,
-      resources.packageExtensions ?? resources.vendoredExtensions,
-      resources.sourceExtensions,
-      theme,
-      columnWidth,
-      sharedColumnCount,
-    );
-    return;
+  brandWidth: number,
+): string[] {
+  const sections = [
+    ["Context", resources.context],
+    ["Prompts", resources.prompts],
+    ["Themes", resources.themes],
+  ] as const;
+  const lines: string[] = [];
+  const rightWidth = columnWidth - brandWidth - GRID_COLUMN_GAP;
+  for (const [title, items] of sections) {
+    if (!items.length) continue;
+    if (!brandWidth) {
+      appendSection(lines, title, items.length, renderSingleColumnRows(items, theme, columnWidth), theme, columnWidth);
+      continue;
+    }
+    const rows = flowWelcomeEntries(items.map((item) => theme.fg("text", item)), theme.fg("dim", "  ·  "), rightWidth);
+    const ribbon = welcomeRibbon(title, theme, items.length, "pane");
+    if (lines.length) lines.push("");
+    lines.push(...joinWelcomePanes([ribbon], brandWidth, rows, theme));
   }
-
-  const body =
-    title === "Context"
-      ? resources.context
-      : title === "Skills"
-        ? resources.skills
-        : title === "Prompts"
-          ? resources.prompts
-          : resources.themes;
-  appendSection(
-    lines,
-    title,
-    body,
-    theme,
-    columnWidth,
-    // Context / Prompts / Themes 固定单列，Skills 按宽度自动多列
-    title === "Context" || title === "Prompts" || title === "Themes",
-    title === "Skills" ? sharedColumnCount : undefined,
-  );
-}
-
-// Context / Prompts / Themes 等小区段并排为一行组：每个区段占一列（标题 + 各项）。
-// 若某区段任一项超出并排列宽，则该区段降级为独占渲染（appendSection，可换行），
-// 其余区段仍保持并排；整体顺序与传入顺序一致。
-function appendInlineSections(
-  lines: string[],
-  sections: { title: WelcomeSection; body: string[] }[],
-  theme: Theme,
-  columnWidth: number,
-): void {
-  if (sections.length === 0) return;
-  const gap = LIST_COLUMN_GAP;
-  const cellWidth = Math.max(
-    1,
-    Math.floor((columnWidth - gap * (sections.length - 1)) / sections.length),
-  );
-
-  const flush = (): void => {
-    const batch = pending;
-    if (batch.length === 0) return;
-    pending = [];
-    if (batch.length === 1) {
-      const { title, body } = batch[0];
-      appendSection(lines, title, body, theme, columnWidth, true);
-      return;
-    }
-    if (lines.length > 0) lines.push("");
-
-    const columns = batch.map(({ title, body }) => {
-      const column = renderWelcomeRibbon(welcomeRibbon(title, theme, body.length), cellWidth, theme);
-      if (body.length === 0) {
-        column.push(theme.fg("dim", "  (none)"));
-      } else {
-        for (const item of body) {
-          // 列内宽度有限，超长直接截断（不换行）
-          column.push(
-            theme.fg(
-              "dim",
-              `  • ${truncateToWidth(item, Math.max(0, cellWidth - 4), "")}`,
-            ),
-          );
-        }
-      }
-      return column;
-    });
-
-    const height = Math.max(...columns.map((column) => column.length));
-    for (let row = 0; row < height; row += 1) {
-      const cells = columns.map((column) =>
-        padToWidth(column[row] ?? "", cellWidth),
-      );
-      lines.push(cells.join(" ".repeat(gap)).trimEnd());
-    }
-  };
-
-  let pending: { title: WelcomeSection; body: string[] }[] = [];
-  for (const section of sections) {
-    const fitsInline = visibleWidth(welcomeRibbon(section.title, theme, section.body.length)) <= cellWidth &&
-      section.body.every((item) => visibleWidth(`  • ${item}`) <= cellWidth);
-    if (fitsInline) {
-      pending.push(section);
-    } else {
-      flush();
-      appendSection(lines, section.title, section.body, theme, columnWidth, true);
-    }
-  }
-  flush();
+  return lines;
 }
 
 function renderResourceColumn(
@@ -966,48 +841,23 @@ function renderResourceColumn(
   columnWidth: number,
   brandWidth: number,
 ): string[] {
-  const lines: string[] = [];
-  const sharedColumnCount = getSharedMultiColumnCount(resources, columnWidth);
-
-  // Context / Prompts / Themes 三个小区段并排为一行组，放在原来 Context 的位置
-  appendInlineSections(
-    lines,
-    [
-      { title: "Context" as const, body: resources.context },
-      { title: "Prompts" as const, body: resources.prompts },
-      { title: "Themes" as const, body: resources.themes },
-    ].filter(({ body }) => body.length > 0),
-    theme,
-    columnWidth,
-  );
-  // A short Skills list can reuse the logo well instead of costing full rows.
-  // Keep enough space for package columns, and never squeeze long skill names.
-  const extensionsWidth = columnWidth - brandWidth - GRID_COLUMN_GAP;
-  if (brandWidth && extensionsWidth >= 68 && resources.extensions.length > 0 &&
-    resources.skills.length > 0 && resources.skills.length <= 5 &&
-    resources.skills.every((skill) => visibleWidth(skill) + 4 <= brandWidth)) {
-    const skills: string[] = [];
-    const extensions: string[] = [];
-    appendSection(skills, "Skills", resources.skills, theme, brandWidth, true);
-    appendResourceSection(extensions, "Extensions", resources, theme, extensionsWidth, sharedColumnCount);
-    if (lines.length) lines.push("");
-    return [...lines, ...joinWelcomePanes(skills, brandWidth, extensions, theme)];
+  const lines = renderOptionalResourceSections(resources, theme, columnWidth, brandWidth);
+  if (!brandWidth) {
+    appendSection(lines, "Skills", resources.skills.length, renderSingleColumnRows(resources.skills, theme, columnWidth), theme, columnWidth);
+    appendSection(lines, "Extensions", resources.extensions.length, renderExtensionRows(resources, theme, columnWidth, false), theme, columnWidth);
+    return lines;
   }
-  appendResourceSection(
-    lines,
-    "Skills",
-    resources,
-    theme,
-    columnWidth,
-    sharedColumnCount,
-  );
-  appendResourceSection(
-    lines,
-    "Extensions",
-    resources,
-    theme,
-    columnWidth,
-    sharedColumnCount,
+
+  const rightWidth = columnWidth - brandWidth - GRID_COLUMN_GAP;
+  const skills = resources.skills.length
+    ? flowWelcomeEntries(resources.skills.map((item) => theme.fg("text", item)), theme.fg("dim", "  ·  "), rightWidth)
+    : [theme.fg("dim", "(none)")];
+  const extensions = renderExtensionRows(resources, theme, rightWidth, true);
+  if (lines.length) lines.push("");
+  lines.push(
+    ...joinWelcomePanes([welcomeRibbon("Skills", theme, resources.skills.length, "pane")], brandWidth, skills, theme),
+    "",
+    ...joinWelcomePanes([welcomeRibbon("Extensions", theme, resources.extensions.length, "pane")], brandWidth, extensions, theme),
   );
   return lines;
 }

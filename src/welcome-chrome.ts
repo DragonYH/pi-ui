@@ -13,6 +13,8 @@ const LOGO_HORIZONTAL_PADDING = LOGO_TOP_PADDING * 2;
 const LOGO_WIDTH = Math.max(...PI_LOGO.map(visibleWidth));
 // The outer frame supplies one space and the pane gutter supplies the rest.
 export const WELCOME_BRAND_WIDTH = LOGO_WIDTH + 2 * LOGO_HORIZONTAL_PADDING + 1 - GRID_COLUMN_GAP;
+// Leave one cell before the pane rail after a normally sized count.
+const WELCOME_COUNT_WIDTH = WELCOME_BRAND_WIDTH + GRID_COLUMN_GAP - 3;
 
 export interface WelcomeModelScope {
   models: ExtensionContext["scopedModels"];
@@ -71,13 +73,20 @@ function flowRows(items: string[], separator: string, width: number, avoidOrphan
   return rows.map((row) => ({ text: row.map(({ text }) => text).join(separator), first: row[0].index, last: row.at(-1)!.index }));
 }
 
-function flow(items: string[], separator: string, width: number, avoidOrphan = false): string[] {
+export function flowWelcomeEntries(items: string[], separator: string, width: number, avoidOrphan = false): string[] {
   return flowRows(items, separator, width, avoidOrphan).map(({ text }) => text);
 }
 
-export function welcomeRibbon(title: string, theme: Theme, count?: number): string {
+export function welcomeRibbon(title: string, theme: Theme, count?: number, width: number | "pane" = WELCOME_COUNT_WIDTH): string {
   const label = theme.fg("accent", "▎ ") + theme.bold(theme.fg("text", title));
-  return count === undefined ? label : label + "  " + theme.fg("muted", `‹${String(count).padStart(2, "0")}›`);
+  if (count === undefined) return label;
+  const badge = theme.fg("muted", `‹${String(count).padStart(2, "0")}›`);
+  const badgeWidth = visibleWidth(badge);
+  const gap = WELCOME_COUNT_WIDTH - visibleWidth(label) - badgeWidth;
+  if (gap >= 0 && (width === "pane" || width >= WELCOME_COUNT_WIDTH)) return label + " ".repeat(gap) + badge;
+  // Use the spare cell before the rail before shortening the title; keep the whole count.
+  if (width === "pane") return truncateToWidth(label, WELCOME_COUNT_WIDTH + 1 - badgeWidth, "…") + badge;
+  return label + "  " + badge;
 }
 
 export function renderWelcomeRibbon(label: string, width: number, theme: Theme, action?: string): string[] {
@@ -103,7 +112,7 @@ export function joinWelcomePanes(left: string[], leftWidth: number, right: strin
   return Array.from({ length: height }, (_, index) => {
     const content = left[index] ?? "";
     const rail = height === 1 ? "│" : index === 0 ? "╷" : index === height - 1 ? "╵" : "│";
-    const gap = " ".repeat(Math.max(0, leftWidth - visibleWidth(content)) + GRID_COLUMN_GAP - 2);
+    const gap = " ".repeat(Math.max(0, leftWidth + GRID_COLUMN_GAP - 2 - visibleWidth(content)));
     return (content + gap + theme.fg("dim", rail) + " " + (right[index] ?? "")).trimEnd();
   });
 }
@@ -136,7 +145,7 @@ export function renderWelcomeMasthead(theme: Theme, width: number, brandWidth: n
     ["Drop files", "attach"],
   ] : [];
   const hintRows = (hints: [string, string][]) =>
-    flow(hints.filter(([key]) => key).map(([key, label]) => keycap(key, label, theme)), "  ", controlWidth);
+    flowWelcomeEntries(hints.filter(([key]) => key).map(([key, label]) => keycap(key, label, theme)), "  ", controlWidth);
   const rowGap = brandWidth ? [""] : [];
   const controls = [
     ...rowGap,
@@ -198,8 +207,8 @@ export function renderWelcomeModelScope(theme: Theme, width: number, chrome: Wel
   if (!scope?.models.length) return [];
   const cycle = keys(chrome, "app.model.cycleForward", "Ctrl+P");
   return [
-    ...renderWelcomeRibbon(welcomeRibbon("Model scope", theme, scope.models.length), width, theme, cycle ? keycap(cycle, "next model", theme, true) : undefined),
-    ...flow(modelEntries(scope, theme), theme.fg("dim", "  ·  "), width, true),
+    ...renderWelcomeRibbon(welcomeRibbon("Model scope", theme, scope.models.length, width), width, theme, cycle ? keycap(cycle, "next model", theme, true) : undefined),
+    ...flowWelcomeEntries(modelEntries(scope, theme), theme.fg("dim", "  ·  "), width, true),
   ];
 }
 
