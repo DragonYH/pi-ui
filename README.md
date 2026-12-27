@@ -152,6 +152,8 @@ User messages align right, with “You” in the top-right corner, and assistant
 
 Times use `HH:mm:ss` in the local timezone from the original message timestamp, so restoring or reloading a conversation keeps them stable. Assistant cards update during streaming and retain native Markdown, code highlighting, links, thinking controls and error messages. Tool-call-only assistant messages do not add empty cards.
 
+In chat, plugin messages and visible custom session entries (such as `pi-subagents` notifications) use left-aligned, rounded `Extension` cards with the theme’s accent color instead of the default full-block background. Plugin content, local highlights, and click-to-expand behavior are preserved, and content with an existing frame (such as `pi-teams` messages) isn’t wrapped again. Custom renderers can use the full width left after reserving space for the scrollbar to avoid clipping titles on narrow screens, while Pi’s default Markdown fallback remains capped at two-thirds of that width.
+
 With Pi installed, `node tests/message-cards-runtime.mjs` verifies native message rendering, themes, resizing, streaming, thinking clicks and reload behavior; `python3 tests/tool-cards-pty.py` checks resumed messages and tool interaction in regular and fullscreen terminals.
 
 ### Tool Cards
