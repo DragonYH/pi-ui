@@ -32,6 +32,7 @@ pi-ui is a **pi-package** extension for the [pi coding agent](https://github.com
 
 - 🖥️ **Custom Status Bar** — Real-time footer display showing model name, thinking level, current working directory, git branch, context usage (%), token usage (↑input ↓output), and API cost — all in one glance
 - ⇄ **Model Rotation** — Cycle with `Ctrl+P` and see the actual rotation order and active model above the input in an ongoing conversation.
+- ◫ **Extension Widget Cards** — Above-editor widgets such as `pi-subagents` and `@juicesharp/rpiv-todo` get theme-aware frames and keep their click controls. In fullscreen, the borders add no rows to the input dock. Below-editor widgets are unchanged.
 - ◈ **Welcome Dashboard** — A theme-aware, rounded card brings the PI logo, version, shortcuts, resources, and model scope together. Skill and extension lists adapt to terminal width, wrap long names, and show installed npm/Git package versions.
 - 🌀 **Native Startup Initialization Progress** — Run `pi` normally: its first screen shows a gentle sweep beneath the PI logo in a centered layout with breathing room. pi-ui initializes first, and extensions appear progressively with measured session initialization times.
 - 🟢 **Inline Version Updates** — When Pi or an npm extension has a newer release, its version changes to `v1.2.0->v1.2.1`, with the new version highlighted in green. Update checks run in the background; packages without a welcome-screen row use a compact notice.

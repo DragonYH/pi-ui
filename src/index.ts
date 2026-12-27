@@ -7,6 +7,7 @@ import { installMessageCards } from "./message-cards.ts";
 import { registerTeamUI } from "./integrations/pi-teams.ts";
 import { installMenuPanels } from "./menu-panels.ts";
 import { installModelCycle } from "./model-cycle.ts";
+import { installWidgetCards } from "./widget-cards.ts";
 
 export default function (pi: ExtensionAPI) {
   const renderer = registerMessageRenderer(pi);
@@ -14,6 +15,7 @@ export default function (pi: ExtensionAPI) {
   installMessageCards(pi, InteractiveMode.prototype, renderer);
   registerTeamUI(pi, ExtensionRunner.prototype);
   installModelCycle(pi, InteractiveMode.prototype, renderer);
+  installWidgetCards(InteractiveMode.prototype, renderer);
   const working = registerWorkingIndicator(pi);
   let requestRender: (() => void) | undefined;
   registerToolCards(pi, () => requestRender?.());

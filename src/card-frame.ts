@@ -39,9 +39,9 @@ export function cardEdge(width: number, left: string, right: string, title: stri
   return theme.fg(color, `${left}─ `) + label + theme.fg(color, `${"─".repeat(Math.max(0, width - 5 - visibleWidth(label)))}─${right}`);
 }
 
-export function cardRail(line: string, width: number, theme: Theme, color: FrameColor = "borderAccent"): string {
+export function cardRail(line: string, width: number, theme: Theme, color: FrameColor = "borderAccent", [left, right]: readonly [string, string] = ["│", "│"]): string {
   if (width < 6) return truncateToWidth(line, width, "");
   const text = truncateToWidth(line, width - 4);
   const border = (value: string) => theme.fg(color, value);
-  return border("│ ") + text + " ".repeat(Math.max(0, width - 4 - visibleWidth(text))) + border(" │");
+  return border(`${left} `) + text + " ".repeat(Math.max(0, width - 4 - visibleWidth(text))) + border(` ${right}`);
 }
