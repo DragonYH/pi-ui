@@ -1,0 +1,65 @@
+name: README demo
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'src/**'
+      - 'themes/**'
+      - 'scripts/demo/**'
+      - 'docs/demo/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/demo.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fd-find ripgrep
+          npm ci
+          python3 -m pip install -r scripts/demo/requirements.txt
+
+      - name: Cache verified Maple Mono fonts
+        uses: actions/cache@v5
+        with:
+          path: .pi/demo-fonts
+          key: demo-fonts-${{ hashFiles('scripts/demo/maple_font.py') }}
+
+      - name: Generate and check demo
+        run: |
+          npm run demo
+          python3 scripts/demo/check.py
+
+      - name: Upload demo images
+        uses: actions/upload-artifact@v6
+        with:
+          name: readme-demo
+          path: |
+            docs/demo/overview.webp
+            docs/demo/cover.webp
+          if-no-files-found: error

@@ -21,8 +21,22 @@
 </p>
 
 <p align="center">
-  <img src="https://img.dog/file/1793279944128_859fc534-0d67-466d-b7c7-2e762050191b.webp" alt="pi-ui preview" width="600">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="./docs/demo/cover.webp">
+    <img src="./docs/demo/overview.webp" alt="pi-ui demo: welcome screen, code diff, test results, and model switching" width="800">
+  </picture>
 </p>
+
+<p align="center">
+  <a href="./docs/demo/cover.webp">Static cover</a> · <a href="./scripts/demo/README.md">Demo generation guide</a>
+</p>
+
+<a name="terminal-font-requirements"></a>
+
+> [!IMPORTANT]
+> Your terminal **must use a monospace font** and **must support Nerd Font icons**. Otherwise, rendering can be unpredictable: icons may appear as boxes, borders may shift, and lines may wrap incorrectly.
+>
+> We recommend [Maple Mono NF CN](https://github.com/subframe7536/Maple-font), shown in the demo. It includes Nerd Font icons and Chinese glyphs. Download the **NF CN** variant (not the standard edition) from the [releases page](https://github.com/subframe7536/Maple-font/releases), install it, and select it in your terminal’s font settings.
 
 ---
 
@@ -50,6 +64,8 @@ pi-ui is a **pi-package** extension for the [pi coding agent](https://github.com
 
 ## 📦 Installation
 
+First, [set up the required terminal font](#terminal-font-requirements).
+
 ### Option 1: Install from npm (Recommended)
 
 ```bash
@@ -76,7 +92,7 @@ Restart pi. You should see the custom footer appear at the bottom of your termin
 
 ## 🚀 Usage
 
-Once installed, pi-ui works **completely automatically** — no configuration required:
+With the required terminal font selected, pi-ui starts automatically after installation. No pi-ui configuration is needed:
 
 1. **On session start** — the custom UI initializes: footer, editor, spinner, message renderer
 2. **On agent activity** (`agent_start` → `message_update` → `agent_end`) — the working indicator adapts its color in real-time, and the footer stats refresh

@@ -21,8 +21,22 @@
 </p>
 
 <p align="center">
-  <img src="https://img.dog/file/1793279944128_859fc534-0d67-466d-b7c7-2e762050191b.webp" alt="pi-ui 预览" width="600">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="./docs/demo/cover.webp">
+    <img src="./docs/demo/overview.webp" alt="pi-ui 演示：从欢迎页到代码修改预览、测试和模型切换" width="800">
+  </picture>
 </p>
+
+<p align="center">
+  <a href="./docs/demo/cover.webp">静态封面</a> · <a href="./scripts/demo/README.md">演示生成指南</a>
+</p>
+
+<a name="terminal-font-requirements"></a>
+
+> [!IMPORTANT]
+> 终端**必须使用等宽字体**，且**必须支持 Nerd Font 图标**。否则可能出现图标显示为方框、边框错位、换行异常等不可预期的显示错误。
+>
+> 推荐使用演示中的 [Maple Mono NF CN](https://github.com/subframe7536/Maple-font)，它同时支持 Nerd Font 图标和中文。请从[发布页](https://github.com/subframe7536/Maple-font/releases)下载 **NF CN** 版（非普通版），安装后务必在终端的字体设置中选中它。
 
 ---
 
@@ -50,6 +64,8 @@ pi-ui 是一个 **pi-package** 扩展，为 [pi coding agent](https://github.com
 
 ## 📦 安装
 
+请先[按要求设置终端字体](#terminal-font-requirements)。
+
 ### 方式一：通过 npm 安装（推荐）
 
 ```bash
@@ -76,7 +92,7 @@ pi install ./
 
 ## 🚀 使用
 
-安装后 pi-ui **完全自动运行**，无需任何配置：
+终端字体符合要求时，pi-ui 安装后会自动启用，无需单独配置扩展：
 
 1. **会话启动** — 自定义 UI 自动初始化：状态栏、编辑器、加载动画、消息渲染器全部就绪
 2. **Agent 活动**（`agent_start` → `message_update` → `agent_end`）— 工作指示器实时自适应着色，状态栏统计刷新
