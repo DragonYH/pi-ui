@@ -5,11 +5,16 @@
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/@rokiy/pi-ui"><img src="https://img.shields.io/npm/v/@rokiy/pi-ui?style=flat-square" alt="npm version"></a> ·
+  <a href="https://www.npmjs.com/package/@rokiy/pi-ui"><img src="https://img.shields.io/npm/v/@rokiy/pi-ui?style=flat-square&amp;color=cb3837" alt="npm version"></a>
+  <a href="https://www.npmjs.com/package/@rokiy/pi-ui"><img src="https://img.shields.io/npm/dm/@rokiy/pi-ui?style=flat-square&amp;color=2878aa" alt="Monthly downloads"></a>
+  <a href="https://nodejs.org/en/download"><img src="https://img.shields.io/node/v/@rokiy/pi-ui?style=flat-square&amp;color=3b813e" alt="Node.js requirement"></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/npm/l/@rokiy/pi-ui?style=flat-square&amp;color=7653a6" alt="License"></a>
+</p>
+
+<p align="center">
   <a href="./README.zh-CN.md">简体中文</a> ·
   <a href="./docs/guide.md">User guide</a> ·
-  <a href="./docs/development.md">Development guide</a> ·
-  <a href="./LICENSE">MIT</a>
+  <a href="./docs/development.md">Development guide</a>
 </p>
 
 <p align="center">
